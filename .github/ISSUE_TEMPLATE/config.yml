@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 报告安全漏洞
+    url: https://github.com/BitCrowder/yuchen-executive-intelligence/security/advisories/new
+    about: 安全问题请走私密报告通道，不要提交公开 Issue
+  - name: 提问与讨论
+    url: https://github.com/BitCrowder/yuchen-executive-intelligence/discussions
+    about: 使用方式、部署疑问和想法讨论请到 Discussions
