@@ -1,0 +1,83 @@
+import os
+from pathlib import Path
+
+from pydantic import BaseModel, Field
+
+DEMO_LOGIN_USERNAME = "demo_owner"
+DEMO_LOGIN_PASSWORD = "demo-password-change-me"
+
+
+def _project_root() -> Path:
+    return Path(__file__).resolve().parents[4]
+
+
+def _backend_root() -> Path:
+    return Path(__file__).resolve().parents[3]
+
+
+def _env(name: str, default: str | None = None) -> str | None:
+    """Read an environment variable, treating blank values as unset."""
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return default
+    return value.strip()
+
+
+def _load_local_env() -> None:
+    env_path = _backend_root() / ".env"
+    if not env_path.exists():
+        return
+    for line in env_path.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        key, value = stripped.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+_load_local_env()
+
+
+class Settings(BaseModel):
+    app_env: str = Field(default_factory=lambda: _env("APP_ENV", "development") or "development")
+    reports_dir: Path = Field(
+        default_factory=lambda: Path(_env("REPORTS_DIR") or _project_root() / "demo_reports")
+    )
+    db_path: Path = Field(
+        default_factory=lambda: Path(_env("APP_DB_PATH") or _backend_root() / "data" / "app.db")
+    )
+    cors_origins: list[str] = Field(
+        default_factory=lambda: [
+            origin.strip()
+            for origin in (
+                _env("CORS_ORIGINS", "http://127.0.0.1:5173,http://localhost:5173") or ""
+            ).split(",")
+            if origin.strip()
+        ]
+    )
+    login_username: str = Field(
+        default_factory=lambda: _env("APP_LOGIN_USERNAME", DEMO_LOGIN_USERNAME) or DEMO_LOGIN_USERNAME
+    )
+    login_password: str = Field(
+        default_factory=lambda: _env("APP_LOGIN_PASSWORD", DEMO_LOGIN_PASSWORD) or DEMO_LOGIN_PASSWORD
+    )
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env.lower() in {"production", "prod"}
+
+    @property
+    def uses_demo_credentials(self) -> bool:
+        return (
+            self.login_username == DEMO_LOGIN_USERNAME
+            or self.login_password == DEMO_LOGIN_PASSWORD
+        )
+
+
+settings = Settings()
+
+if settings.is_production and settings.uses_demo_credentials:
+    raise RuntimeError(
+        "APP_ENV=production 时不允许使用示例登录凭据。"
+        "请设置 APP_LOGIN_USERNAME 和 APP_LOGIN_PASSWORD 后重新启动。"
+    )
