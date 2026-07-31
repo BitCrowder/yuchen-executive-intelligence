@@ -102,7 +102,7 @@ class AuthSettingsExportsTest(unittest.TestCase):
         self.assertEqual(get_response.status_code, 200)
         self.assertEqual(get_response.json()["safety"]["inventory_ceiling"], 30000000)
 
-        export_response = self.client.post("/api/exports/management-report", headers=headers, json={"period_key": "2026-05"})
+        export_response = self.client.post("/api/exports/management-report", headers=headers, json={"period_key": "2026-06"})
         self.assertEqual(export_response.status_code, 200)
         payload = export_response.json()
         self.assertGreater(payload["audit_id"], 0)
@@ -129,30 +129,57 @@ class AuthSettingsExportsTest(unittest.TestCase):
         pdf_response = self.client.post(
             "/api/exports/management-report/file",
             headers=headers,
-            json={"period_key": "2026-05", "format": "pdf"},
+            json={"period_key": "2026-06", "format": "pdf"},
         )
         self.assertEqual(pdf_response.status_code, 200)
         self.assertEqual(pdf_response.headers["content-type"], "application/pdf")
         self.assertIn("filename*=UTF-8''", pdf_response.headers["content-disposition"])
-        self.assertIn("2026-05.pdf", pdf_response.headers["content-disposition"])
+        self.assertIn("2026-06.pdf", pdf_response.headers["content-disposition"])
         self.assertTrue(pdf_response.content.startswith(b"%PDF"))
 
         excel_response = self.client.post(
             "/api/exports/management-report/file",
             headers=headers,
-            json={"period_key": "2026-05", "format": "excel"},
+            json={"period_key": "2026-06", "format": "excel"},
         )
         self.assertEqual(excel_response.status_code, 200)
         self.assertIn("spreadsheetml.sheet", excel_response.headers["content-type"])
         self.assertIn("filename*=UTF-8''", excel_response.headers["content-disposition"])
-        self.assertIn("2026-05.xlsx", excel_response.headers["content-disposition"])
+        self.assertIn("2026-06.xlsx", excel_response.headers["content-disposition"])
         workbook = load_workbook(BytesIO(excel_response.content), data_only=False)
         self.assertIn("经营概览", workbook.sheetnames)
         self.assertIn("核心指标", workbook.sheetnames)
         self.assertIn("经营洞察", workbook.sheetnames)
-        self.assertEqual(workbook["经营概览"]["A1"].value, "2026-05 经营诊断报告")
+        self.assertEqual(workbook["经营概览"]["A1"].value, "2026-06 经营诊断报告")
         overview_labels = [workbook["经营概览"].cell(row_index, 1).value for row_index in range(1, 10)]
         self.assertIn("指标快照", overview_labels)
+
+    def test_exported_numbers_come_from_the_same_metric_layer_as_the_dashboard(self) -> None:
+        """页面、AI 和导出必须读同一套口径，任何一处自己重算迟早对不上。"""
+        owner_token = self._login_owner()
+        headers = {"Authorization": f"Bearer {owner_token}"}
+
+        overview = self.client.get("/api/dashboard/overview", headers=headers).json()
+        latest = overview["latest_metric"]
+        period_key = overview["latest_period"]
+
+        excel_response = self.client.post(
+            "/api/exports/management-report/file",
+            headers=headers,
+            json={"period_key": period_key, "format": "excel"},
+        )
+        workbook = load_workbook(BytesIO(excel_response.content), data_only=False)
+        metrics_sheet = workbook["核心指标"]
+        exported = {
+            metrics_sheet.cell(row_index, 1).value: metrics_sheet.cell(row_index, 2).value
+            for row_index in range(1, metrics_sheet.max_row + 1)
+        }
+
+        self.assertEqual(exported["营收"], f"{latest['revenue']:,.2f}")
+        self.assertEqual(exported["利润总额"], f"{latest['profit_total']:,.2f}")
+        self.assertEqual(exported["现金"], f"{latest['cash']:,.2f}")
+        self.assertEqual(exported["库存"], f"{latest['inventory']:,.2f}")
+        self.assertEqual(exported["负债率"], f"{latest['debt_ratio'] * 100:.2f}%")
 
     def test_readonly_role_cannot_read_export_audit(self) -> None:
         readonly_token = self._create_role_session("readonly_advisor")

@@ -30,6 +30,18 @@ jobs:
       - name: 校验合成数据可复现
         run: python ../../scripts/verify_demo_reports.py
 
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 扫描提交历史中的密钥
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITLEAKS_CONFIG: .gitleaks.toml
+
   frontend:
     runs-on: ubuntu-latest
     defaults:

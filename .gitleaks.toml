@@ -1,0 +1,15 @@
+# gitleaks 配置。运行：gitleaks git --no-banner -v .
+#
+# 仓库中唯一形似密钥的字符串是 BYOK 测试里故意构造的假 Key——它存在的目的
+# 就是断言这个值不会出现在响应、审计接口和数据库文件中。
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+  [[rules.allowlists]]
+  description = "BYOK 泄漏测试使用的虚构 API Key"
+  paths = ['''app/backend/tests/test_auth_settings_exports\.py''']
+  regexes = ['''sk-byok-must-never-be-persisted-0001''']

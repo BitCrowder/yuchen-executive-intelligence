@@ -232,6 +232,12 @@ print(s.total_files, s.complete_files, s.partial_files, s.failed_files, s.latest
 
 预期输出 `42 42 0 0 2026-06`。
 
+密钥扫描（可选，需要安装 [gitleaks](https://github.com/gitleaks/gitleaks)）：
+
+```bash
+gitleaks git --no-banner -v -c .gitleaks.toml .
+```
+
 ## Docker 部署
 
 ```bash
