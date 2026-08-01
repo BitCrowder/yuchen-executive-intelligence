@@ -286,6 +286,7 @@ export interface StatementTableRow {
 }
 
 export interface StatementTableSummary {
+  entity_name: string | null;
   total_rows: number;
   total_periods: number;
   years: number[];

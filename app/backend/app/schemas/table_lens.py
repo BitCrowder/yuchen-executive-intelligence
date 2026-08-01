@@ -29,6 +29,7 @@ class StatementTableRow(BaseModel):
 
 
 class StatementTableSummary(BaseModel):
+    entity_name: str | None = None
     total_rows: int
     total_periods: int
     years: list[int]

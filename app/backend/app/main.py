@@ -2,12 +2,12 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import router
-from app.core.config import settings
+from app.core.config import APP_VERSION, settings
 
 app = FastAPI(
     title="Yuchen Executive Intelligence API",
-    version="0.1.0",
-    description="M1 APIs for report-folder scanning and data source status.",
+    version=APP_VERSION,
+    description="报表读取、统一指标、经营洞察、行动闭环、BYOK AI 诊断与导出审计接口。",
 )
 
 app.add_middleware(

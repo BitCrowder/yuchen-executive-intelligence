@@ -3,6 +3,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+APP_VERSION = "0.1.0"
+
 DEMO_LOGIN_USERNAME = "demo_owner"
 DEMO_LOGIN_PASSWORD = "demo-password-change-me"
 

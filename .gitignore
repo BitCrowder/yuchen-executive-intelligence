@@ -18,5 +18,8 @@ app/data/
 .local-runtime/
 .worktrees/
 
+# Browser automation scratch
+.playwright-cli/
+
 # OS
 .DS_Store

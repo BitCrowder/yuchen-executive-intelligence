@@ -7,6 +7,7 @@ import {
   BrainCircuit,
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   ClipboardList,
   Copy,
   Edit3,
@@ -44,7 +45,7 @@ import type { EChartsOption } from "echarts";
 import { createPortal } from "react-dom";
 import type { FormEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Dispatch, ReactNode, SetStateAction } from "react";
+import type { CSSProperties, Dispatch, ReactNode, SetStateAction } from "react";
 
 import {
   AuditEvent,
@@ -492,7 +493,7 @@ function LoginView({ onLogin }: { onLogin: (credentials: LoginCredentials) => Pr
           <div className="brand-mark">YR</div>
           <div>
             <strong>昱辰精密经营智能驾驶舱</strong>
-            <span>本地 / 内网经营分析平台</span>
+            <span>开源经营分析驾驶舱</span>
           </div>
         </div>
         <div className="login-copy">
@@ -651,6 +652,20 @@ function formatSnapshotTime(value: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "待确认";
   return date.toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+/** 后端一律返回 ISO 时间戳，落到界面上必须换成本地时区的人话。 */
+function formatTimestamp(value: string | null | undefined) {
+  if (!value) return "待确认";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString("zh-CN", {
+    year: "numeric",
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
@@ -867,6 +882,7 @@ function ActionCenterView({ onOpenAi, onOpenDataCenter }: { onOpenAi: () => void
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [updatingActionId, setUpdatingActionId] = useState<string | null>(null);
+  const [isManualFormOpen, setIsManualFormOpen] = useState(false);
   const [manualAction, setManualAction] = useState<ActionItemCreate>({
     title: "",
     period_key: "",
@@ -940,6 +956,7 @@ function ActionCenterView({ onOpenAi, onOpenDataCenter }: { onOpenAi: () => void
         next_action: manualAction.next_action.trim(),
       });
       setManualAction({ title: "", period_key: "", priority: "P1", owner: "", due_date: "", evidence: "", next_action: "" });
+      setIsManualFormOpen(false);
       setActionMessage("人工行动项已创建，并进入行动中心跟进队列。");
       loadActionCenter();
     } catch (error) {
@@ -983,50 +1000,63 @@ function ActionCenterView({ onOpenAi, onOpenDataCenter }: { onOpenAi: () => void
         <MetricMini label="P2 数据补齐" value={actionCenter?.summary.p2_count ?? 0} />
       </section>
 
-      <section className="manual-action-panel">
-        <div>
-          <p className="panel-kicker">人工补充</p>
-          <h2>把会上的临时决策也纳入跟进。</h2>
-          <p>系统自动生成风险动作，老板和财务也可以手动补一条关键行动，避免经营会后没人追。</p>
-        </div>
-        <form className="manual-action-form" onSubmit={handleCreateAction}>
-          <input
-            value={manualAction.title}
-            onChange={(event) => setManualAction((current) => ({ ...current, title: event.target.value }))}
-            placeholder="行动标题，例如：复盘现金回款节奏"
-          />
-          <div className="manual-action-row">
-            <select value={manualAction.priority} onChange={(event) => setManualAction((current) => ({ ...current, priority: event.target.value as "P0" | "P1" | "P2" }))}>
-              <option value="P0">P0 今日优先</option>
-              <option value="P1">P1 本周推进</option>
-              <option value="P2">P2 数据补齐</option>
-            </select>
-            <input
-              value={manualAction.owner ?? ""}
-              onChange={(event) => setManualAction((current) => ({ ...current, owner: event.target.value }))}
-              placeholder="负责人"
-            />
-            <input
-              value={manualAction.due_date ?? ""}
-              onChange={(event) => setManualAction((current) => ({ ...current, due_date: event.target.value }))}
-              placeholder="截止日期"
-            />
+      <section className={`manual-action-panel${isManualFormOpen ? "" : " collapsed"}`}>
+        <div className="manual-action-intro">
+          <div>
+            <p className="panel-kicker">人工补充</p>
+            <h2>把会上的临时决策也纳入跟进。</h2>
+            <p>系统自动生成风险动作；需要时再展开，手动补一条关键行动。</p>
           </div>
-          <textarea
-            value={manualAction.evidence}
-            onChange={(event) => setManualAction((current) => ({ ...current, evidence: event.target.value }))}
-            placeholder="证据：为什么要做这件事？"
-          />
-          <textarea
-            value={manualAction.next_action}
-            onChange={(event) => setManualAction((current) => ({ ...current, next_action: event.target.value }))}
-            placeholder="下一步动作：谁先做什么？"
-          />
-          <button className="primary-button icon-button" type="submit" disabled={updatingActionId === "manual-new"}>
-            <Plus size={17} />
-            <span>{updatingActionId === "manual-new" ? "创建中" : "新增行动项"}</span>
+          <button
+            className="secondary-button icon-button"
+            type="button"
+            onClick={() => setIsManualFormOpen((open) => !open)}
+            aria-expanded={isManualFormOpen}
+          >
+            {isManualFormOpen ? <ChevronUp size={17} /> : <Plus size={17} />}
+            <span>{isManualFormOpen ? "收起表单" : "新增行动项"}</span>
           </button>
-        </form>
+        </div>
+        {isManualFormOpen && (
+          <form className="manual-action-form" onSubmit={handleCreateAction}>
+            <input
+              value={manualAction.title}
+              onChange={(event) => setManualAction((current) => ({ ...current, title: event.target.value }))}
+              placeholder="行动标题，例如：复盘现金回款节奏"
+            />
+            <div className="manual-action-row">
+              <select value={manualAction.priority} onChange={(event) => setManualAction((current) => ({ ...current, priority: event.target.value as "P0" | "P1" | "P2" }))}>
+                <option value="P0">P0 今日优先</option>
+                <option value="P1">P1 本周推进</option>
+                <option value="P2">P2 数据补齐</option>
+              </select>
+              <input
+                value={manualAction.owner ?? ""}
+                onChange={(event) => setManualAction((current) => ({ ...current, owner: event.target.value }))}
+                placeholder="负责人"
+              />
+              <input
+                value={manualAction.due_date ?? ""}
+                onChange={(event) => setManualAction((current) => ({ ...current, due_date: event.target.value }))}
+                placeholder="截止日期"
+              />
+            </div>
+            <textarea
+              value={manualAction.evidence}
+              onChange={(event) => setManualAction((current) => ({ ...current, evidence: event.target.value }))}
+              placeholder="证据：为什么要做这件事？"
+            />
+            <textarea
+              value={manualAction.next_action}
+              onChange={(event) => setManualAction((current) => ({ ...current, next_action: event.target.value }))}
+              placeholder="下一步动作：谁先做什么？"
+            />
+            <button className="primary-button icon-button" type="submit" disabled={updatingActionId === "manual-new"}>
+              <Plus size={17} />
+              <span>{updatingActionId === "manual-new" ? "创建中" : "保存行动项"}</span>
+            </button>
+          </form>
+        )}
       </section>
 
       <section className="action-board">
@@ -1118,7 +1148,7 @@ function ExportCloseLoop({ message, audit }: { message: string | null; audit: Ex
       <div>
         <p className="panel-kicker">报告闭环</p>
         <h3>{message ?? "最近经营报告已纳入导出审计。"}</h3>
-        <p>{latest ? `最近导出：${latest.file_name} · ${latest.created_at}` : "生成经营报告后，系统会记录导出用户、月份、文件和时间。"}</p>
+        <p>{latest ? `最近导出：${latest.file_name} · ${formatTimestamp(latest.created_at)}` : "生成经营报告后，系统会记录导出用户、月份、文件和时间。"}</p>
       </div>
       <div className="export-audit-strip">
         {audit.slice(0, 3).map((item) => (
@@ -1410,7 +1440,7 @@ function StatementTableLensView({ lens }: { lens: StatementTableLensResponse | n
         <div className="table-lens-kpis">
           <MetricMini label="利润表行" value={lens.summary.profit_rows} tone="good" />
           <MetricMini label="资产负债行" value={lens.summary.balance_rows} />
-          <MetricMini label="最新月金额规模" value={formatMoney(latestAmount)} tone="warn" />
+          <MetricMini label="最新月金额规模" value={formatMoneyCompact(latestAmount)} tone="warn" />
         </div>
       </section>
 
@@ -1543,8 +1573,14 @@ function FormalStatementBook({
       </div>
 
       <div className="formal-statement-grid">
-        <ProfitStatementPanel period={period} rows={profitRows} onExpand={() => setExpandedStatement("profit")} />
-        <BalanceStatementPanel period={period} assetRows={assetRows} liabilityRows={liabilityRows} onExpand={() => setExpandedStatement("balance")} />
+        <ProfitStatementPanel entity={lens.summary.entity_name} period={period} rows={profitRows} onExpand={() => setExpandedStatement("profit")} />
+        <BalanceStatementPanel
+          entity={lens.summary.entity_name}
+          period={period}
+          assetRows={assetRows}
+          liabilityRows={liabilityRows}
+          onExpand={() => setExpandedStatement("balance")}
+        />
       </div>
       {expandedStatement === "profit" && (
         <StatementFullscreenModal
@@ -1570,7 +1606,17 @@ function FormalStatementBook({
   );
 }
 
-function ProfitStatementPanel({ period, rows, onExpand }: { period: string; rows: StatementTableRow[]; onExpand: () => void }) {
+function ProfitStatementPanel({
+  entity,
+  period,
+  rows,
+  onExpand,
+}: {
+  entity: string | null;
+  period: string;
+  rows: StatementTableRow[];
+  onExpand: () => void;
+}) {
   return (
     <article className="formal-statement-card profit-card">
       <div className="formal-statement-title">
@@ -1583,7 +1629,7 @@ function ProfitStatementPanel({ period, rows, onExpand }: { period: string; rows
           </button>
         </div>
         <div className="formal-statement-meta">
-          <span>编制单位：昱辰精密经营智能驾驶舱</span>
+          <span>编制单位：{entity ?? "报表未标注"}</span>
           <span>期间：{period}</span>
           <span>单位：元</span>
         </div>
@@ -1594,11 +1640,13 @@ function ProfitStatementPanel({ period, rows, onExpand }: { period: string; rows
 }
 
 function BalanceStatementPanel({
+  entity,
   period,
   assetRows,
   liabilityRows,
   onExpand,
 }: {
+  entity: string | null;
   period: string;
   assetRows: StatementTableRow[];
   liabilityRows: StatementTableRow[];
@@ -1616,7 +1664,7 @@ function BalanceStatementPanel({
           </button>
         </div>
         <div className="formal-statement-meta">
-          <span>编制单位：昱辰精密经营智能驾驶舱</span>
+          <span>编制单位：{entity ?? "报表未标注"}</span>
           <span>期间：{period}</span>
           <span>单位：元</span>
         </div>
@@ -3109,8 +3157,8 @@ function SettingsView({ data, user }: { data: ReportScanResponse; user: SessionU
       <section className="hero-panel">
         <div>
           <p className="panel-kicker">目标与权限</p>
-          <h2>{canManage ? "经营目标、安全线和权限边界已进入一期工作台。" : "当前角色只能查看配置，不能修改权限和目标。"}</h2>
-          <p>这里统一管理目标完成率、预警线、导出边界和二期多公司预留。当前已接入 SQLite 持久化、权限校验和导出审计。</p>
+          <h2>{canManage ? "经营目标、安全线和权限边界集中在一个工作台。" : "当前角色只能查看配置，不能修改权限和目标。"}</h2>
+          <p>统一管理目标完成率、预警线与导出边界。当前已接入 SQLite 持久化、权限校验和导出审计。</p>
         </div>
         <div className="settings-badge">
           <Settings size={26} />
@@ -3121,7 +3169,10 @@ function SettingsView({ data, user }: { data: ReportScanResponse; user: SessionU
         <ConfigPanel title="年度目标" items={targetItems} />
         <ConfigPanel title="安全线" items={safetyItems} />
         <ConfigPanel title="导出权限" items={["老板：PDF / Excel 全部导出", "财务：Excel 明细与口径复核", "部门：授权范围摘要", "顾问：只读报告"]} />
-        <ConfigPanel title="数据源" items={[data.summary.reports_dir, "上传复核中心：已接入", "二期预留多公司/多账套"]} />
+        <ConfigPanel
+          title="数据源"
+          items={[displayPath(String(data.summary.reports_dir)), "上传复核中心：已接入", "二期预留多公司/多账套"]}
+        />
       </section>
       <SystemHealthPanel health={systemHealth} canManage={canManage} />
       <AiRuntimePanel />
@@ -3130,7 +3181,7 @@ function SettingsView({ data, user }: { data: ReportScanResponse; user: SessionU
         <div>
           <p className="panel-kicker">真实后端操作</p>
           <h2>目标、安全线和导出审计已经接入后端。</h2>
-          <p>{settings?.updated_at ? `上次更新：${settings.updated_by} · ${settings.updated_at}` : "当前使用默认管理目标，可由老板角色保存为正式配置。"}</p>
+          <p>{settings?.updated_at ? `上次更新：${settings.updated_by} · ${formatTimestamp(settings.updated_at)}` : "当前使用默认管理目标，可由老板角色保存为正式配置。"}</p>
           {settingsMessage && <strong>{settingsMessage}</strong>}
         </div>
         <div className="settings-actions">
@@ -3154,7 +3205,7 @@ function SettingsView({ data, user }: { data: ReportScanResponse; user: SessionU
         {exportResult && (
           <div className="export-preview">
             <span>{exportResult.file_name}</span>
-            <small>审计编号 #{exportResult.audit_id} · {exportResult.generated_at}</small>
+            <small>审计编号 #{exportResult.audit_id} · {formatTimestamp(exportResult.generated_at)}</small>
             <p>{exportResult.content.slice(0, 220)}...</p>
           </div>
         )}
@@ -3195,7 +3246,7 @@ function SettingsView({ data, user }: { data: ReportScanResponse; user: SessionU
                   {event.period_key ?? "全局"} · {event.status} · {event.actor}
                 </span>
                 <small>
-                  {event.target} · {event.created_at}
+                  {event.target} · {formatTimestamp(event.created_at)}
                 </small>
               </div>
             ))
@@ -3758,7 +3809,9 @@ function ReportWorkspace({
         <div>
           <h2>报表读取状态</h2>
           <p>优先处理“读取失败”和“需处理”，部分可用的旧报表会进入后续口径复核。</p>
-          <p className="path-line">目录：{data.summary.reports_dir}</p>
+          <p className="path-line" title={String(data.summary.reports_dir)}>
+            目录：{displayPath(String(data.summary.reports_dir))}
+          </p>
         </div>
         <div className="filters" aria-label="状态筛选">
           {(Object.keys(filterLabels) as FilterKey[]).map((key) => (
@@ -3939,9 +3992,9 @@ function MiniTrendChart({ points, unit }: { points: TrendSeries["points"]; unit:
       </svg>
       {active && (
         <div
-          className="mini-chart-tooltip"
+          className={`mini-chart-tooltip ${tooltipAnchor(active.x / width)}`}
           style={{
-            left: `${Math.min(Math.max((active.x / width) * 100, 16), 84)}%`,
+            ...tooltipOffset(active.x / width),
             top: `${Math.max((active.y / height) * 100 - 7, 8)}%`,
           }}
         >
@@ -3951,6 +4004,19 @@ function MiniTrendChart({ points, unit }: { points: TrendSeries["points"]; unit:
       )}
     </div>
   );
+}
+
+/** 居中的浮层在首尾两个数据点上会顶出卡片，靠边时改成贴边对齐。 */
+function tooltipAnchor(ratio: number) {
+  if (ratio <= 0.3) return "anchor-start";
+  if (ratio >= 0.7) return "anchor-end";
+  return "anchor-center";
+}
+
+function tooltipOffset(ratio: number): CSSProperties {
+  if (ratio <= 0.3) return { left: 0 };
+  if (ratio >= 0.7) return { right: 0 };
+  return { left: `${ratio * 100}%` };
 }
 
 function RiskPanel({ risks }: { risks: RiskSignal[] }) {
@@ -4314,8 +4380,8 @@ function SystemHealthPanel({ health, canManage }: { health: SystemHealthResponse
         <h2>{canManage ? (health ? `运行状态：${systemHealthLabel(health.status)}` : "正在读取部署健康状态。") : "系统健康仅管理员可见。"}</h2>
         <p>
           {health
-            ? `环境 ${health.environment} · 版本 ${health.version} · 检查时间 ${health.generated_at}`
-            : "生产化交付需要能看到数据库、报表目录、指标快照和 AI 配置是否正常。"}
+            ? `环境 ${health.environment} · 版本 ${health.version} · 检查时间 ${formatTimestamp(health.generated_at)}`
+            : "部署时需要能看到数据库、报表目录、指标快照和 AI 配置是否正常。"}
         </p>
       </div>
       <div className="system-health-grid">
@@ -4773,9 +4839,24 @@ function toPercentNumber(value: number | null | undefined) {
   return value === null || value === undefined ? null : Number((value * 100).toFixed(2));
 }
 
+/** 绝对路径只留给悬停提示；界面展示收成末尾两段，避免摊开本机目录结构。 */
+function displayPath(path: string) {
+  const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
+  const parts = normalized.split("/").filter(Boolean);
+  if (parts.length <= 2) return normalized || path;
+  return `…/${parts.slice(-2).join("/")}`;
+}
+
 function formatMoney(value: number | null | undefined) {
   if (value === null || value === undefined) return "待确认";
   return `${(value / 10000).toFixed(1)} 万`;
+}
+
+/** 亿级金额继续写成“万”会挤成两行，KPI 位置只有一行的宽度。 */
+function formatMoneyCompact(value: number | null | undefined) {
+  if (value === null || value === undefined) return "待确认";
+  if (Math.abs(value) >= 100_000_000) return `${(value / 100_000_000).toFixed(2)} 亿`;
+  return formatMoney(value);
 }
 
 function formatYuan(value: number | null | undefined) {

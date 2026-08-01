@@ -19,6 +19,7 @@ class StatementTableLensBuilderTest(unittest.TestCase):
         self.assertGreater(response.summary.total_rows, 800)
         self.assertEqual(response.summary.latest_period, "2026-06")
         self.assertEqual(response.summary.years, [2023, 2024, 2025, 2026])
+        self.assertEqual(response.summary.entity_name, "昱辰精密制造股份有限公司")
         self.assertGreater(response.summary.profit_rows, 200)
         self.assertGreater(response.summary.balance_rows, 300)
 

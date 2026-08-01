@@ -743,9 +743,13 @@ h3 {
 }
 
 .data-center-tab small {
+  display: -webkit-box;
+  overflow: hidden;
   color: #76837b;
   font-size: 12px;
   line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .data-center-tab.active small {
@@ -1074,6 +1078,15 @@ h3 {
   padding: 22px;
 }
 
+.hero-panel > div:first-child {
+  min-width: 0;
+}
+
+.hero-panel > div:first-child h2,
+.hero-panel > div:first-child p {
+  overflow-wrap: anywhere;
+}
+
 .executive-focus-hero {
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(340px, 0.55fr);
@@ -1315,6 +1328,21 @@ h3 {
     linear-gradient(135deg, rgb(255 255 255 / 84%), rgb(244 250 247 / 70%)),
     rgb(255 255 255 / 78%);
   box-shadow: 0 16px 48px rgb(23 32 27 / 8%);
+}
+
+.manual-action-panel.collapsed {
+  grid-template-columns: 1fr;
+}
+
+.manual-action-intro {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.manual-action-panel.collapsed .manual-action-intro {
+  align-items: center;
 }
 
 .manual-action-panel h2,
@@ -2080,8 +2108,10 @@ h3 {
 
 .mini-chart-shell {
   position: relative;
+  min-width: 0;
   min-height: 154px;
   padding: 2px 0 0;
+  overflow: hidden;
 }
 
 .mini-chart {
@@ -2154,6 +2184,11 @@ h3 {
   backdrop-filter: blur(16px);
   transform: translate(-50%, -100%);
   pointer-events: none;
+}
+
+.mini-chart-tooltip.anchor-start,
+.mini-chart-tooltip.anchor-end {
+  transform: translate(0, -100%);
 }
 
 .mini-chart-tooltip strong {
@@ -3672,11 +3707,15 @@ body.statement-modal-open .floating-ai-button {
 .quick-prompts {
   display: flex;
   gap: 8px;
-  overflow: auto;
+  overflow-x: auto;
+  overflow-y: hidden;
   padding: 2px max(22px, calc((100% - 860px) / 2)) 14px;
   background: rgb(255 255 255 / 62%);
   border-top: 1px solid rgb(226 232 224 / 54%);
   backdrop-filter: blur(18px);
+  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .ai-chat-shell.compact .quick-prompts {
@@ -4116,7 +4155,9 @@ body.statement-modal-open .floating-ai-button {
 
 .metric-mini strong {
   color: #17201b;
-  font-size: 24px;
+  font-size: clamp(18px, 2.2vw, 24px);
+  line-height: 1.15;
+  word-break: break-word;
 }
 
 .metric-mini.good strong {
@@ -4713,7 +4754,7 @@ body.statement-modal-open .floating-ai-button {
 
 table {
   width: 100%;
-  min-width: 1180px;
+  min-width: 880px;
   border-collapse: collapse;
 }
 
@@ -5237,7 +5278,24 @@ th {
   .metric-layer-grid,
   .metric-explain-grid,
   .data-center-tabs,
+  .manual-action-panel,
   .hero-panel {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-badge,
+  .readiness-gauge,
+  .ai-orb {
+    width: 104px;
+    height: 104px;
+    justify-self: start;
+  }
+
+  .manual-action-intro {
+    flex-wrap: wrap;
+  }
+
+  .manual-action-row {
     grid-template-columns: 1fr;
   }
 
@@ -5644,8 +5702,14 @@ th {
   }
 
   .data-center-tab {
-    flex: 0 0 220px;
+    flex: 0 0 min(248px, 72vw);
+    min-width: 0;
     scroll-snap-align: start;
+  }
+
+  .data-center-tab small {
+    -webkit-line-clamp: 2;
+    white-space: normal;
   }
 
   .boss-kpi-strip {

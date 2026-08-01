@@ -29,16 +29,23 @@ class StatementTableLensBuilder:
     def build(self) -> StatementTableLensResponse:
         scan = ReportScanner(self.reports_dir).scan()
         rows: list[StatementTableRow] = []
+        entity_names: Counter[str] = Counter()
         for report in scan.reports:
             if report.read_status != ReportReadStatus.OK or not report.period_key or not report.year or not report.month:
                 continue
             try:
                 workbook = openpyxl.load_workbook(report.absolute_path, read_only=True, data_only=True)
                 for sheet_info in report.sheets:
-                    if sheet_info.role == "profit" and sheet_info.name in workbook.sheetnames:
-                        rows.extend(self._parse_profit_sheet(workbook[sheet_info.name], report))
-                    elif sheet_info.role == "balance_sheet" and sheet_info.name in workbook.sheetnames:
-                        rows.extend(self._parse_balance_sheet(workbook[sheet_info.name], report))
+                    if sheet_info.role not in {"profit", "balance_sheet"} or sheet_info.name not in workbook.sheetnames:
+                        continue
+                    sheet = workbook[sheet_info.name]
+                    entity = self._read_entity_name(sheet)
+                    if entity:
+                        entity_names[entity] += 1
+                    if sheet_info.role == "profit":
+                        rows.extend(self._parse_profit_sheet(sheet, report))
+                    else:
+                        rows.extend(self._parse_balance_sheet(sheet, report))
                 workbook.close()
             except Exception:
                 continue
@@ -49,6 +56,7 @@ class StatementTableLensBuilder:
         statement_counts = Counter(row.statement_type for row in rows)
         return StatementTableLensResponse(
             summary=StatementTableSummary(
+                entity_name=entity_names.most_common(1)[0][0] if entity_names else None,
                 total_rows=len(rows),
                 total_periods=len(periods),
                 years=years,
@@ -160,6 +168,18 @@ class StatementTableLensBuilder:
                 source_ref=f"{report.file_name} / {sheet_name}!{get_column_letter(amount_col + 1)}{row_index}",
             )
         ]
+
+    def _read_entity_name(self, worksheet: Any) -> str | None:
+        """报表抬头里的编制单位才是真正的会计主体，页面和导出都应该照抄它。"""
+        for row in worksheet.iter_rows(min_row=1, max_row=min(6, worksheet.max_row or 6), values_only=True):
+            for value in row or ():
+                text = str(value or "").strip()
+                match = re.search(r"编制单位[：:]\s*(.+)", text)
+                if match:
+                    entity = match.group(1).strip()
+                    if entity:
+                        return entity
+        return None
 
     def _find_profit_header(self, worksheet: Any) -> tuple[int, list[str]]:
         for row_index, row in enumerate(worksheet.iter_rows(min_row=1, max_row=min(12, worksheet.max_row), values_only=True), start=1):

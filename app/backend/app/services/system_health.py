@@ -4,7 +4,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.core.config import Settings
+from app.core.config import APP_VERSION, Settings
 from app.schemas.system import SystemHealthCheck, SystemHealthResponse
 from app.services.metrics.snapshots import MetricSnapshotStore
 
@@ -23,8 +23,8 @@ class SystemHealthService:
         status = "ok" if all(item.status == "ok" for item in checks.values()) else "degraded"
         return SystemHealthResponse(
             status=status,
-            version="phase-three",
-            environment="local",
+            version=APP_VERSION,
+            environment=self.settings.app_env,
             generated_at=datetime.now(timezone.utc).isoformat(),
             checks=checks,
         )
