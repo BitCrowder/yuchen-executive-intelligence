@@ -17,9 +17,11 @@ dist/
 app/data/
 .local-runtime/
 .worktrees/
+.superpowers/
 
 # Browser automation scratch
 .playwright-cli/
+app/frontend/test-results/
 
 # OS
 .DS_Store
