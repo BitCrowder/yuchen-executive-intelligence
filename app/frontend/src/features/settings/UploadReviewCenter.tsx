@@ -1,5 +1,5 @@
 import { CheckCircle2, Plus, UploadCloud } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent, DragEvent } from "react";
 
 import { activateReportUpload, fetchReportUploads, registerReportUpload, ReportUploadRecord, uploadReportFile } from "../../api";
@@ -7,72 +7,145 @@ import { activateReportUpload, fetchReportUploads, registerReportUpload, ReportU
 interface UploadReviewCenterProps {
   canReviewReports: boolean;
   onMessage: (message: string) => void;
+  accountEpoch: number;
+  isAccountEpochCurrent: (accountEpoch: number) => boolean;
+  registerAccountAbort: (controller: AbortController) => () => void;
 }
 
-export function UploadReviewCenter({ canReviewReports, onMessage }: UploadReviewCenterProps) {
+function isAbortError(error: unknown) {
+  return error instanceof Error && error.name === "AbortError";
+}
+
+export function UploadReviewCenter({
+  canReviewReports,
+  onMessage,
+  accountEpoch,
+  isAccountEpochCurrent,
+  registerAccountAbort,
+}: UploadReviewCenterProps) {
   const [uploads, setUploads] = useState<ReportUploadRecord[]>([]);
   const [uploadPath, setUploadPath] = useState("");
   const [isRegisteringUpload, setIsRegisteringUpload] = useState(false);
   const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [isDragActive, setIsDragActive] = useState(false);
   const [activatingUploadId, setActivatingUploadId] = useState<number | null>(null);
+  const mountedRef = useRef(false);
+  const controllersRef = useRef(new Set<AbortController>());
+  const uploadReadGenerationRef = useRef(0);
+  const registerGenerationRef = useRef(0);
+  const fileGenerationRef = useRef(0);
+  const activationGenerationRef = useRef(0);
+  const registerControllerRef = useRef<AbortController | null>(null);
+  const fileControllerRef = useRef<AbortController | null>(null);
+  const activationControllerRef = useRef<AbortController | null>(null);
+
+  const isCurrent = useCallback((signal: AbortSignal) => (
+    mountedRef.current && !signal.aborted && isAccountEpochCurrent(accountEpoch)
+  ), [accountEpoch, isAccountEpochCurrent]);
+
+  const trackController = useCallback((controller: AbortController) => {
+    controllersRef.current.add(controller);
+    const unregisterAbort = registerAccountAbort(controller);
+    return () => {
+      unregisterAbort();
+      controllersRef.current.delete(controller);
+    };
+  }, [registerAccountAbort]);
+
+  const refreshUploads = useCallback(async (signal: AbortSignal) => {
+    if (!canReviewReports || !isCurrent(signal)) return false;
+    const generation = ++uploadReadGenerationRef.current;
+    const response = await fetchReportUploads(signal);
+    if (!isCurrent(signal) || generation !== uploadReadGenerationRef.current) return false;
+    setUploads(response);
+    return true;
+  }, [canReviewReports, isCurrent]);
 
   useEffect(() => {
-    let cancelled = false;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      uploadReadGenerationRef.current += 1;
+      registerGenerationRef.current += 1;
+      fileGenerationRef.current += 1;
+      activationGenerationRef.current += 1;
+      controllersRef.current.forEach((controller) => controller.abort());
+      controllersRef.current.clear();
+    };
+  }, []);
+
+  useEffect(() => {
     if (!canReviewReports) {
+      uploadReadGenerationRef.current += 1;
       setUploads([]);
-      return () => {
-        cancelled = true;
-      };
+      return;
     }
-    fetchReportUploads()
-      .then((response) => {
-        if (!cancelled) setUploads(response);
-      })
+    const controller = new AbortController();
+    const untrackController = trackController(controller);
+    void refreshUploads(controller.signal)
       .catch((error: Error) => {
-        if (!cancelled) onMessage(`上传版本读取失败：${error.message}`);
+        if (isCurrent(controller.signal) && !isAbortError(error)) onMessage(`上传版本读取失败：${error.message}`);
+      })
+      .finally(() => {
+        untrackController();
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [canReviewReports, onMessage]);
-
-  async function refreshUploads() {
-    if (!canReviewReports) return;
-    const response = await fetchReportUploads();
-    setUploads(response);
-  }
+  }, [canReviewReports, isCurrent, onMessage, refreshUploads, trackController]);
 
   async function registerUpload() {
     if (!uploadPath.trim()) {
       onMessage("请先填写本机或内网 Excel 报表路径。");
       return;
     }
+    registerControllerRef.current?.abort();
+    const controller = new AbortController();
+    registerControllerRef.current = controller;
+    const generation = ++registerGenerationRef.current;
+    const untrackController = trackController(controller);
+    const isOperationCurrent = () => isCurrent(controller.signal) && generation === registerGenerationRef.current;
     setIsRegisteringUpload(true);
     try {
-      const response = await registerReportUpload(uploadPath.trim());
-      await refreshUploads();
+      const response = await registerReportUpload(uploadPath.trim(), controller.signal);
+      if (!isOperationCurrent()) return;
+      const refreshed = await refreshUploads(controller.signal);
+      if (!refreshed || !isOperationCurrent()) return;
       setUploadPath("");
       onMessage(`已登记 ${response.period_key ?? "待识别"} 报表，状态为待复核。`);
     } catch (error) {
-      onMessage(error instanceof Error ? `登记失败：${error.message}` : "登记失败。");
+      if (isOperationCurrent() && !isAbortError(error)) onMessage(error instanceof Error ? `登记失败：${error.message}` : "登记失败。");
     } finally {
-      setIsRegisteringUpload(false);
+      untrackController();
+      if (registerControllerRef.current === controller) registerControllerRef.current = null;
+      if (isOperationCurrent()) setIsRegisteringUpload(false);
     }
   }
 
   async function uploadFile(file: File | null) {
     if (!file) return;
+    fileControllerRef.current?.abort();
+    const controller = new AbortController();
+    fileControllerRef.current = controller;
+    const generation = ++fileGenerationRef.current;
+    const untrackController = trackController(controller);
+    const isOperationCurrent = () => isCurrent(controller.signal) && generation === fileGenerationRef.current;
     setIsUploadingFile(true);
     try {
-      const response = await uploadReportFile(file);
-      await refreshUploads();
+      const response = await uploadReportFile(file, controller.signal);
+      if (!isOperationCurrent()) return;
+      const refreshed = await refreshUploads(controller.signal);
+      if (!refreshed || !isOperationCurrent()) return;
       onMessage(`已上传 ${response.file_name}，识别期间 ${response.period_key ?? "待复核"}，状态为待复核。`);
     } catch (error) {
-      onMessage(error instanceof Error ? `上传失败：${error.message}` : "上传失败。");
+      if (isOperationCurrent() && !isAbortError(error)) onMessage(error instanceof Error ? `上传失败：${error.message}` : "上传失败。");
     } finally {
-      setIsUploadingFile(false);
-      setIsDragActive(false);
+      untrackController();
+      if (fileControllerRef.current === controller) fileControllerRef.current = null;
+      if (isOperationCurrent()) {
+        setIsUploadingFile(false);
+        setIsDragActive(false);
+      }
     }
   }
 
@@ -88,15 +161,25 @@ export function UploadReviewCenter({ canReviewReports, onMessage }: UploadReview
   }
 
   async function activateUpload(uploadId: number) {
+    activationControllerRef.current?.abort();
+    const controller = new AbortController();
+    activationControllerRef.current = controller;
+    const generation = ++activationGenerationRef.current;
+    const untrackController = trackController(controller);
+    const isOperationCurrent = () => isCurrent(controller.signal) && generation === activationGenerationRef.current;
     setActivatingUploadId(uploadId);
     try {
-      const response = await activateReportUpload(uploadId);
-      await refreshUploads();
+      const response = await activateReportUpload(uploadId, controller.signal);
+      if (!isOperationCurrent()) return;
+      const refreshed = await refreshUploads(controller.signal);
+      if (!refreshed || !isOperationCurrent()) return;
       onMessage(`${response.period_key ?? response.file_name} 已设为生效版本，并已刷新指标快照和经营洞察。`);
     } catch (error) {
-      onMessage(error instanceof Error ? `设为生效失败：${error.message}` : "设为生效失败。");
+      if (isOperationCurrent() && !isAbortError(error)) onMessage(error instanceof Error ? `设为生效失败：${error.message}` : "设为生效失败。");
     } finally {
-      setActivatingUploadId(null);
+      untrackController();
+      if (activationControllerRef.current === controller) activationControllerRef.current = null;
+      if (isOperationCurrent()) setActivatingUploadId(null);
     }
   }
 

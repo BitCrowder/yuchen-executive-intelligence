@@ -154,7 +154,7 @@ export REPORTS_DIR=/path/to/your/reports
 修改方式：复制 `.env.example` 为 `.env`，改写 `APP_LOGIN_USERNAME` 和 `APP_LOGIN_PASSWORD`。
 
 > **部署前必读**
-> 设置 `APP_ENV=production` 时，后端会拒绝使用上面这组示例凭据启动。任何可被他人访问的部署都必须先更换账号密码，并在反向代理上启用 HTTPS——BYOK 模式下 API Key 会经由后端转发，明文 HTTP 会让密钥暴露在链路上。
+> 设置 `APP_ENV=production` 时，后端默认拒绝使用上面这组示例凭据启动。只有明确用于公开体验的部署才可以同时设置 `APP_ALLOW_DEMO_CREDENTIALS_IN_PRODUCTION=true`；这会把拥有 `owner_admin` 权限的演示账号公开给所有访问者。普通生产部署必须更换账号密码，并在反向代理上启用 HTTPS——BYOK 模式下 API Key 会经由后端转发，明文 HTTP 会让密钥暴露在链路上。
 
 ## 配置 AI 模型（BYOK）
 

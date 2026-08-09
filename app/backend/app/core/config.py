@@ -7,6 +7,7 @@ APP_VERSION = "0.1.0"
 
 DEMO_LOGIN_USERNAME = "demo_owner"
 DEMO_LOGIN_PASSWORD = "demo-password-change-me"
+TRUE_ENV_VALUES = {"1", "true", "yes", "on"}
 
 
 def _project_root() -> Path:
@@ -23,6 +24,13 @@ def _env(name: str, default: str | None = None) -> str | None:
     if value is None or not value.strip():
         return default
     return value.strip()
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    value = _env(name)
+    if value is None:
+        return default
+    return value.lower() in TRUE_ENV_VALUES
 
 
 def _load_local_env() -> None:
@@ -63,6 +71,9 @@ class Settings(BaseModel):
     login_password: str = Field(
         default_factory=lambda: _env("APP_LOGIN_PASSWORD", DEMO_LOGIN_PASSWORD) or DEMO_LOGIN_PASSWORD
     )
+    allow_demo_credentials_in_production: bool = Field(
+        default_factory=lambda: _env_bool("APP_ALLOW_DEMO_CREDENTIALS_IN_PRODUCTION")
+    )
 
     @property
     def is_production(self) -> bool:
@@ -76,10 +87,18 @@ class Settings(BaseModel):
         )
 
 
-settings = Settings()
+def validate_settings(candidate: Settings) -> Settings:
+    if (
+        candidate.is_production
+        and candidate.uses_demo_credentials
+        and not candidate.allow_demo_credentials_in_production
+    ):
+        raise RuntimeError(
+            "APP_ENV=production 时不允许使用示例登录凭据。"
+            "请设置独立登录凭据；仅公开演示部署可显式开启 "
+            "APP_ALLOW_DEMO_CREDENTIALS_IN_PRODUCTION=true。"
+        )
+    return candidate
 
-if settings.is_production and settings.uses_demo_credentials:
-    raise RuntimeError(
-        "APP_ENV=production 时不允许使用示例登录凭据。"
-        "请设置 APP_LOGIN_USERNAME 和 APP_LOGIN_PASSWORD 后重新启动。"
-    )
+
+settings = validate_settings(Settings())
