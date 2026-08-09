@@ -634,55 +634,57 @@ export function login(username: string, password: string): Promise<LoginResponse
   });
 }
 
-export function fetchReports(): Promise<ReportScanResponse> {
-  return request<ReportScanResponse>("/data-sources/reports");
+export function fetchReports(signal?: AbortSignal): Promise<ReportScanResponse> {
+  return request<ReportScanResponse>("/data-sources/reports", { signal });
 }
 
 export function fetchReportSourceDiagnostics(): Promise<ReportDataSourceDiagnostics> {
   return request<ReportDataSourceDiagnostics>("/data-sources/reports/diagnostics");
 }
 
-export function fetchDashboardOverview(): Promise<DashboardOverviewResponse> {
-  return request<DashboardOverviewResponse>("/dashboard/overview").then(normalizeDashboardOverview);
+export function fetchDashboardOverview(signal?: AbortSignal): Promise<DashboardOverviewResponse> {
+  return request<DashboardOverviewResponse>("/dashboard/overview", { signal }).then(normalizeDashboardOverview);
 }
 
-export function fetchMetricLayer(): Promise<MetricLayerResponse> {
-  return request<MetricLayerResponse>("/metrics/periods");
+export function fetchMetricLayer(signal?: AbortSignal): Promise<MetricLayerResponse> {
+  return request<MetricLayerResponse>("/metrics/periods", { signal });
 }
 
-export function refreshMetricSnapshot(): Promise<MetricSnapshotSummary> {
-  return request<MetricSnapshotSummary>("/metrics/snapshots/refresh", { method: "POST" });
+export function refreshMetricSnapshot(signal?: AbortSignal): Promise<MetricSnapshotSummary> {
+  return request<MetricSnapshotSummary>("/metrics/snapshots/refresh", { method: "POST", signal });
 }
 
-export function fetchMetricSnapshots(): Promise<MetricSnapshotSummary[]> {
-  return request<MetricSnapshotSummary[]>("/metrics/snapshots");
+export function fetchMetricSnapshots(signal?: AbortSignal): Promise<MetricSnapshotSummary[]> {
+  return request<MetricSnapshotSummary[]>("/metrics/snapshots", { signal });
 }
 
-export function fetchLatestMetricSnapshot(): Promise<MetricLayerResponse> {
-  return request<MetricLayerResponse>("/metrics/snapshots/latest");
+export function fetchLatestMetricSnapshot(signal?: AbortSignal): Promise<MetricLayerResponse> {
+  return request<MetricLayerResponse>("/metrics/snapshots/latest", { signal });
 }
 
 export function fetchBusinessInsights(): Promise<BusinessInsightResponse> {
   return request<BusinessInsightResponse>("/insights/business");
 }
 
-export function fetchActionCenter(): Promise<ActionCenterResponse> {
-  return request<ActionCenterResponse>("/actions/center");
+export function fetchActionCenter(signal?: AbortSignal): Promise<ActionCenterResponse> {
+  return request<ActionCenterResponse>("/actions/center", { signal });
 }
 
-export function updateActionItem(actionId: string, payload: ActionItemUpdate): Promise<ActionItem> {
+export function updateActionItem(actionId: string, payload: ActionItemUpdate, signal?: AbortSignal): Promise<ActionItem> {
   return request<ActionItem>(`/actions/items/${encodeURIComponent(actionId)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    signal,
   });
 }
 
-export function createActionItem(payload: ActionItemCreate): Promise<ActionItem> {
+export function createActionItem(payload: ActionItemCreate, signal?: AbortSignal): Promise<ActionItem> {
   return request<ActionItem>("/actions/items", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    signal,
   });
 }
 
@@ -690,37 +692,39 @@ export function fetchSystemHealth(): Promise<SystemHealthResponse> {
   return request<SystemHealthResponse>("/system/health");
 }
 
-export function fetchStatementTableLens(): Promise<StatementTableLensResponse> {
-  return request<StatementTableLensResponse>("/statement-tables/lens");
+export function fetchStatementTableLens(signal?: AbortSignal): Promise<StatementTableLensResponse> {
+  return request<StatementTableLensResponse>("/statement-tables/lens", { signal });
 }
 
-export function rescanReports(): Promise<ReportScanResponse> {
-  return request<ReportScanResponse>("/reports/rescan", { method: "POST" });
+export function rescanReports(signal?: AbortSignal): Promise<ReportScanResponse> {
+  return request<ReportScanResponse>("/reports/rescan", { method: "POST", signal });
 }
 
-export function fetchReportUploads(): Promise<ReportUploadRecord[]> {
-  return request<ReportUploadRecord[]>("/report-uploads");
+export function fetchReportUploads(signal?: AbortSignal): Promise<ReportUploadRecord[]> {
+  return request<ReportUploadRecord[]>("/report-uploads", { signal });
 }
 
-export function registerReportUpload(sourcePath: string): Promise<ReportUploadRecord> {
+export function registerReportUpload(sourcePath: string, signal?: AbortSignal): Promise<ReportUploadRecord> {
   return request<ReportUploadRecord>("/report-uploads/register", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ source_path: sourcePath }),
+    signal,
   });
 }
 
-export function uploadReportFile(file: File): Promise<ReportUploadRecord> {
+export function uploadReportFile(file: File, signal?: AbortSignal): Promise<ReportUploadRecord> {
   const formData = new FormData();
   formData.append("file", file);
   return request<ReportUploadRecord>("/report-uploads/upload", {
     method: "POST",
     body: formData,
+    signal,
   });
 }
 
-export function activateReportUpload(uploadId: number): Promise<ReportUploadRecord> {
-  return request<ReportUploadRecord>(`/report-uploads/${uploadId}/activate`, { method: "POST" });
+export function activateReportUpload(uploadId: number, signal?: AbortSignal): Promise<ReportUploadRecord> {
+  return request<ReportUploadRecord>(`/report-uploads/${uploadId}/activate`, { method: "POST", signal });
 }
 
 export function fetchManagementSettings(): Promise<ManagementSettings> {
@@ -735,21 +739,23 @@ export function updateManagementSettings(settings: ManagementSettings): Promise<
   });
 }
 
-export function exportManagementReport(periodKey?: string | null): Promise<ManagementReportExportResponse> {
+export function exportManagementReport(periodKey?: string | null, signal?: AbortSignal): Promise<ManagementReportExportResponse> {
   return request<ManagementReportExportResponse>("/exports/management-report", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ period_key: periodKey, format: "markdown" }),
+    signal,
   });
 }
 
-export async function exportManagementReportFile(periodKey: string | null | undefined, format: ManagementReportFileFormat): Promise<ManagementReportFileDownload> {
+export async function exportManagementReportFile(periodKey: string | null | undefined, format: ManagementReportFileFormat, signal?: AbortSignal): Promise<ManagementReportFileDownload> {
   const headers = new Headers({ "Content-Type": "application/json" });
   if (authToken) headers.set("Authorization", `Bearer ${authToken}`);
   const response = await fetch(`${API_BASE_URL}/exports/management-report/file`, {
     method: "POST",
     headers,
     body: JSON.stringify({ period_key: periodKey, format }),
+    signal,
   });
   if (!response.ok) {
     let message = `接口请求失败：${response.status}`;
@@ -770,19 +776,20 @@ export async function exportManagementReportFile(periodKey: string | null | unde
   };
 }
 
-export function fetchExportAudit(): Promise<ExportAuditEntry[]> {
-  return request<ExportAuditEntry[]>("/exports/audit");
+export function fetchExportAudit(signal?: AbortSignal): Promise<ExportAuditEntry[]> {
+  return request<ExportAuditEntry[]>("/exports/audit", { signal });
 }
 
-export function fetchAuditEvents(): Promise<AuditEvent[]> {
-  return request<AuditEvent[]>("/audit/events");
+export function fetchAuditEvents(signal?: AbortSignal): Promise<AuditEvent[]> {
+  return request<AuditEvent[]>("/audit/events", { signal });
 }
 
-export function fetchAiDiagnosis(question?: string, periodKey?: string | null, messages: AiConversationMessage[] = []): Promise<AiDiagnosisResponse> {
+export function fetchAiDiagnosis(question?: string, periodKey?: string | null, messages: AiConversationMessage[] = [], signal?: AbortSignal): Promise<AiDiagnosisResponse> {
   return request<AiDiagnosisResponse>("/ai/diagnosis", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(withAiConfig({ question, period_key: periodKey, messages })),
+    signal,
   });
 }
 

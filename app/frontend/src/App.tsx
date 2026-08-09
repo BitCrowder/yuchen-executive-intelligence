@@ -2,12 +2,12 @@ import {
   Activity,
   AlertTriangle,
   BarChart3,
-  BookOpen,
   Bot,
   BrainCircuit,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  CircleHelp,
   ClipboardList,
   Copy,
   Edit3,
@@ -15,16 +15,17 @@ import {
   Database,
   FileSearch,
   Gauge,
+  History,
   KeyRound,
   Layers,
   LineChart,
   LogOut,
   Maximize2,
-  MessageSquare,
   Mic,
   Package,
   PanelLeftClose,
   PanelLeftOpen,
+  PanelTopOpen,
   Percent,
   PieChart,
   Plus,
@@ -43,9 +44,9 @@ import {
 } from "lucide-react";
 import type { EChartsOption } from "echarts";
 import { createPortal } from "react-dom";
-import type { FormEvent } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties, Dispatch, ReactNode, SetStateAction } from "react";
+import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import type { Dispatch, ReactNode, SetStateAction } from "react";
 
 import {
   AuditEvent,
@@ -87,6 +88,7 @@ import {
   StatementTableRow,
   refreshMetricSnapshot,
   setAuthToken,
+  setAiRuntimeConfig,
   streamAiDiagnosis,
   SystemHealthResponse,
   TrendSeries,
@@ -97,10 +99,108 @@ import {
   ActionItemUpdate,
 } from "./api";
 import { AiConfigDialog } from "./features/ai/AiConfigDialog";
-import { acceptLocalRules, hasAcceptedLocalRules, useAiRuntimeConfig } from "./features/ai/useAiRuntimeConfig";
+import { isAiScrollerNearBottom } from "./features/ai/stickyScroll";
+import { acceptLocalRules, hasAcceptedLocalRules, resetLocalRulesAcceptance, useAiRuntimeConfig } from "./features/ai/useAiRuntimeConfig";
+import { resolvePublicDemoLoginDefaults, type PublicDemoLoginDefaults } from "./features/auth/publicDemoLogin";
+import { MiniTrendChart } from "./features/charts/MiniTrendChart";
+import { ProductTour } from "./features/onboarding/ProductTour";
+import { hasSeenProductTour } from "./features/onboarding/tourStorage";
+import type { TourViewKey } from "./features/onboarding/tourSteps";
+import { MobileAnalytics } from "./features/mobile/MobileAnalytics";
+import { MobileAppShell } from "./features/mobile/MobileAppShell";
+import { MobileBottomSheet } from "./features/mobile/MobileBottomSheet";
+import { MobileDashboard, MobileDashboardSkeleton } from "./features/mobile/MobileDashboard";
+import { openMobileLayer, type MobileLayer } from "./features/mobile/layerState";
+import { buildMobileActionViewState, type ViewKey } from "./features/mobile/model";
+import { usePhoneLayout } from "./features/mobile/usePhoneLayout";
+import { useMobileSheetHistory } from "./features/mobile/useMobileSheetHistory";
+import { INITIAL_OPERATION_ERRORS, operationErrorReducer } from "./features/mobile/operationErrors";
 import { UploadReviewCenter } from "./features/settings/UploadReviewCenter";
+import { scheduleAutoDismiss } from "./features/ui/layout";
+import "./features/mobile/mobile.css";
 
 const AI_ASSISTANT_NAME = "经营助手";
+const publicDemoLoginDefaults = resolvePublicDemoLoginDefaults(import.meta.env);
+type AiContextMetricFormat = "money" | "percent" | "number";
+type AiContextMetricDefinition = { key: keyof FinancialPeriodMetric; label: string; format: AiContextMetricFormat };
+type AiContextMetric = { key: keyof FinancialPeriodMetric; label: string; value: number; display: string };
+type AiContextViewState = { isAvailable: boolean; period: string | null; metrics: AiContextMetric[] };
+
+const AI_CONTEXT_METRIC_DEFINITIONS: AiContextMetricDefinition[] = [
+  { key: "revenue", label: "营收", format: "money" },
+  { key: "profit_total", label: "利润", format: "money" },
+  { key: "cash", label: "现金", format: "money" },
+  { key: "debt_ratio", label: "负债率", format: "percent" },
+  { key: "inventory", label: "库存", format: "money" },
+  { key: "accounts_receivable", label: "应收账款", format: "money" },
+  { key: "revenue_ytd", label: "累计营收", format: "money" },
+  { key: "cost", label: "营业成本", format: "money" },
+  { key: "cost_ytd", label: "累计成本", format: "money" },
+  { key: "gross_profit", label: "毛利", format: "money" },
+  { key: "gross_margin", label: "毛利率", format: "percent" },
+  { key: "operating_profit", label: "营业利润", format: "money" },
+  { key: "profit_total_ytd", label: "累计利润", format: "money" },
+  { key: "net_profit", label: "净利润", format: "money" },
+  { key: "profit_margin", label: "利润率", format: "percent" },
+  { key: "selling_expense", label: "销售费用", format: "money" },
+  { key: "admin_expense", label: "管理费用", format: "money" },
+  { key: "rd_expense", label: "研发费用", format: "money" },
+  { key: "finance_expense", label: "财务费用", format: "money" },
+  { key: "selling_expense_ratio", label: "销售费用率", format: "percent" },
+  { key: "admin_expense_ratio", label: "管理费用率", format: "percent" },
+  { key: "rd_expense_ratio", label: "研发费用率", format: "percent" },
+  { key: "finance_expense_ratio", label: "财务费用率", format: "percent" },
+  { key: "total_expense_ratio", label: "期间费用率", format: "percent" },
+  { key: "total_assets", label: "总资产", format: "money" },
+  { key: "current_assets", label: "流动资产", format: "money" },
+  { key: "total_liabilities", label: "总负债", format: "money" },
+  { key: "current_liabilities", label: "流动负债", format: "money" },
+  { key: "short_term_debt", label: "短期借款", format: "money" },
+  { key: "accounts_payable", label: "应付账款", format: "money" },
+  { key: "equity", label: "所有者权益", format: "money" },
+  { key: "current_ratio", label: "流动比率", format: "number" },
+  { key: "equity_ratio", label: "权益比率", format: "percent" },
+  { key: "inventory_to_assets", label: "库存资产占比", format: "percent" },
+  { key: "cash_to_current_liabilities", label: "现金短债覆盖", format: "percent" },
+  { key: "asset_turnover", label: "资产周转率", format: "number" },
+  { key: "equity_multiplier", label: "权益乘数", format: "number" },
+  { key: "roe", label: "净资产收益率", format: "percent" },
+];
+
+function buildAiContextMetrics(metric: FinancialPeriodMetric | null | undefined): AiContextMetric[] {
+  if (!metric) return [];
+  return AI_CONTEXT_METRIC_DEFINITIONS.flatMap((definition) => {
+    const value = metric[definition.key];
+    if (typeof value !== "number" || !Number.isFinite(value)) return [];
+    const display = definition.format === "money"
+      ? formatMoney(value)
+      : definition.format === "percent"
+        ? formatPercent(value)
+        : formatNumber(value);
+    return [{ key: definition.key, label: definition.label, value, display }];
+  });
+}
+
+function buildAiContextViewState(overview: DashboardOverviewResponse | null | undefined): AiContextViewState {
+  const period = overview?.latest_period ?? null;
+  const availableMetrics = buildAiContextMetrics(overview?.latest_metric);
+  const isAvailable = Boolean(period && availableMetrics.length);
+  return { isAvailable, period, metrics: isAvailable ? availableMetrics : [] };
+}
+
+function hasUsableAiContext(overview: DashboardOverviewResponse | null | undefined) {
+  return buildAiContextViewState(overview).isAvailable;
+}
+
+function isAbortError(error: unknown) {
+  return error instanceof Error && error.name === "AbortError";
+}
+
+type AccountAsyncBoundary = {
+  accountEpoch: number;
+  isAccountEpochCurrent: (accountEpoch: number) => boolean;
+  registerAccountAbort: (controller: AbortController) => () => void;
+};
 
 /** What to show on the model pill: the model that actually answered, else the configured one. */
 function describeDiagnosisModel(
@@ -114,7 +214,6 @@ function describeDiagnosisModel(
   return runtime ? runtime.model : "未配置模型 · 本地规则";
 }
 
-type ViewKey = "dashboard" | "analytics" | "action-center" | "ai-diagnosis" | "data-center" | "settings" | "table-lens" | "architecture";
 type FilterKey = "all" | "complete" | "partial" | "failed";
 type UserRole = "owner_admin" | "finance" | "department_manager" | "readonly_advisor";
 type EChartsCore = typeof import("echarts/core");
@@ -179,7 +278,7 @@ interface AiChatConversation {
   initializedPeriod: string | null;
 }
 
-interface AiChatSessionState {
+export interface AiChatSessionState {
   activeConversationId: string;
   conversations: AiChatConversation[];
 }
@@ -189,13 +288,6 @@ const aiQuickPrompts = [
   "库存为什么会压现金？",
   "负债率现在危险吗？",
   "给我一版经营会汇报口径。",
-];
-
-const aiCapabilityChips = [
-  { label: "1 个 Agent 持续跟进", icon: Bot },
-  { label: "会话灵感", icon: Sparkles },
-  { label: "消息总结", icon: MessageSquare },
-  { label: "全部知识", icon: BookOpen },
 ];
 
 const filterLabels: Record<FilterKey, string> = {
@@ -292,87 +384,342 @@ export function App() {
   const [metricLayer, setMetricLayer] = useState<MetricLayerResponse | null>(null);
   const [metricSnapshots, setMetricSnapshots] = useState<MetricSnapshotSummary[]>([]);
   const [tableLens, setTableLens] = useState<StatementTableLensResponse | null>(null);
+  const [mobileActions, setMobileActions] = useState<ActionCenterResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [operationErrors, dispatchOperationError] = useReducer(operationErrorReducer, INITIAL_OPERATION_ERRORS);
   const [isLoading, setIsLoading] = useState(true);
   const [isRescanning, setIsRescanning] = useState(false);
   const [isRefreshingSnapshot, setIsRefreshingSnapshot] = useState(false);
   const [filter, setFilter] = useState<FilterKey>("all");
   const [view, setView] = useState<ViewKey>("dashboard");
   const [aiChatSession, setAiChatSession] = useState<AiChatSessionState>({ activeConversationId: "", conversations: [] });
+  const [isTourOpen, setIsTourOpen] = useState(false);
+  const accountEpochRef = useRef(0);
+  const accountAbortControllersRef = useRef(new Set<AbortController>());
+  const activeDashboardMutationRef = useRef<AbortController | null>(null);
+  const appMountedRef = useRef(true);
+  const aiStreamAbortRef = useRef<(() => void) | null>(null);
+  const isPhoneLayout = usePhoneLayout();
 
   useEffect(() => {
-    void loadReports();
+    appMountedRef.current = true;
+    return () => {
+      appMountedRef.current = false;
+      accountAbortControllersRef.current.forEach((controller) => controller.abort());
+      accountAbortControllersRef.current.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (user) void loadReports();
+  }, [user]);
+
+  useEffect(() => {
+    if (!user || isLoading || !data || hasSeenProductTour()) return;
+    const timer = window.setTimeout(() => setIsTourOpen(true), 450);
+    return () => window.clearTimeout(timer);
+  }, [user, isLoading, data]);
+
+  const handleTourNavigate = useCallback((next: TourViewKey) => {
+    setView(next);
+  }, []);
+  const registerAiStreamAbort = useCallback((handler: (() => void) | null) => {
+    aiStreamAbortRef.current = handler;
+  }, []);
+  const isAccountEpochCurrent = useCallback((accountEpoch: number) => accountEpochRef.current === accountEpoch, []);
+  const registerAccountAbort = useCallback((controller: AbortController) => {
+    accountAbortControllersRef.current.add(controller);
+    const unregister = () => accountAbortControllersRef.current.delete(controller);
+    controller.signal.addEventListener("abort", unregister, { once: true });
+    return () => {
+      controller.signal.removeEventListener("abort", unregister);
+      unregister();
+    };
   }, []);
 
   async function loadReports() {
+    const accountEpoch = accountEpochRef.current;
     setIsLoading(true);
     setError(null);
     try {
-      const [reports, dashboard, metrics, snapshots, lens] = await Promise.all([
+      const [reports, dashboard, metrics, snapshots, lens, actions] = await Promise.all([
         fetchReports(),
         fetchDashboardOverview(),
         fetchMetricLayer(),
         fetchMetricSnapshots(),
         fetchStatementTableLens(),
+        fetchActionCenter().catch(() => null),
       ]);
+      if (accountEpoch !== accountEpochRef.current) return;
       setData(reports);
       setOverview(dashboard);
       setMetricLayer(metrics);
       setMetricSnapshots(snapshots);
       setTableLens(lens);
+      setMobileActions(actions);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "报表扫描接口暂时不可用。");
+      if (accountEpoch === accountEpochRef.current) setError(err instanceof Error ? err.message : "报表扫描接口暂时不可用。");
     } finally {
-      setIsLoading(false);
+      if (accountEpoch === accountEpochRef.current) setIsLoading(false);
     }
   }
 
   async function handleRescan() {
+    const accountEpoch = accountEpochRef.current;
+    activeDashboardMutationRef.current?.abort();
+    const controller = new AbortController();
+    activeDashboardMutationRef.current = controller;
+    const unregisterAbort = registerAccountAbort(controller);
+    const isCurrent = () => appMountedRef.current
+      && accountEpoch === accountEpochRef.current
+      && activeDashboardMutationRef.current === controller
+      && !controller.signal.aborted;
+    setIsRefreshingSnapshot(false);
     setIsRescanning(true);
-    setError(null);
+    dispatchOperationError({ type: "rescan-started" });
     try {
-      const reports = await rescanReports();
-      const [dashboard, metrics, snapshots, lens] = await Promise.all([fetchDashboardOverview(), fetchMetricLayer(), fetchMetricSnapshots(), fetchStatementTableLens()]);
+      const reports = await rescanReports(controller.signal);
+      if (!isCurrent()) return;
+      const [dashboard, metrics, snapshots, lens, actions] = await Promise.all([
+        fetchDashboardOverview(controller.signal),
+        fetchMetricLayer(controller.signal),
+        fetchMetricSnapshots(controller.signal),
+        fetchStatementTableLens(controller.signal),
+        fetchActionCenter(controller.signal).catch((error) => {
+          if (controller.signal.aborted) throw error;
+          return null;
+        }),
+      ]);
+      if (!isCurrent()) return;
       setData(reports);
       setOverview(dashboard);
       setMetricLayer(metrics);
       setMetricSnapshots(snapshots);
       setTableLens(lens);
+      setMobileActions(actions);
+      dispatchOperationError({ type: "rescan-succeeded" });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "重新扫描失败，请检查后端服务。");
+      if (isCurrent() && !isAbortError(err)) dispatchOperationError({ type: "rescan-failed", message: err instanceof Error ? err.message : "重新扫描失败，请检查后端服务。" });
     } finally {
-      setIsRescanning(false);
+      unregisterAbort();
+      if (isCurrent()) {
+        activeDashboardMutationRef.current = null;
+        setIsRescanning(false);
+      }
     }
   }
 
   async function handleRefreshMetricSnapshot() {
+    const accountEpoch = accountEpochRef.current;
+    activeDashboardMutationRef.current?.abort();
+    const controller = new AbortController();
+    activeDashboardMutationRef.current = controller;
+    const unregisterAbort = registerAccountAbort(controller);
+    const isCurrent = () => appMountedRef.current
+      && accountEpoch === accountEpochRef.current
+      && activeDashboardMutationRef.current === controller
+      && !controller.signal.aborted;
+    setIsRescanning(false);
     setIsRefreshingSnapshot(true);
-    setError(null);
+    dispatchOperationError({ type: "refresh-started" });
     try {
-      await refreshMetricSnapshot();
-      const [dashboard, latestSnapshot, snapshots] = await Promise.all([fetchDashboardOverview(), fetchLatestMetricSnapshot(), fetchMetricSnapshots()]);
+      await refreshMetricSnapshot(controller.signal);
+      if (!isCurrent()) return;
+      const [dashboard, latestSnapshot, snapshots] = await Promise.all([
+        fetchDashboardOverview(controller.signal),
+        fetchLatestMetricSnapshot(controller.signal),
+        fetchMetricSnapshots(controller.signal),
+      ]);
+      if (!isCurrent()) return;
       setOverview(dashboard);
       setMetricLayer(latestSnapshot);
       setMetricSnapshots(snapshots);
+      dispatchOperationError({ type: "refresh-succeeded" });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "指标快照刷新失败，请稍后重试。");
+      if (isCurrent() && !isAbortError(err)) dispatchOperationError({ type: "refresh-failed", message: err instanceof Error ? err.message : "指标快照刷新失败，请稍后重试。" });
     } finally {
-      setIsRefreshingSnapshot(false);
+      unregisterAbort();
+      if (isCurrent()) {
+        activeDashboardMutationRef.current = null;
+        setIsRefreshingSnapshot(false);
+      }
     }
   }
 
   const reports = useMemo(() => filterReports(data?.reports ?? [], filter), [data, filter]);
   const filterCounts = useMemo(() => buildFilterCounts(data?.reports ?? []), [data]);
-  const latestMetricSnapshot = metricSnapshots[0] ?? null;
+  const accountBoundary: AccountAsyncBoundary = {
+    accountEpoch: accountEpochRef.current,
+    isAccountEpochCurrent,
+    registerAccountAbort,
+  };
 
   async function handleLogin(credentials: LoginCredentials) {
     const response = await login(credentials.username, credentials.password);
     setAuthToken(response.token);
+    accountEpochRef.current += 1;
     setUser({ name: response.user.name, role: response.user.role as UserRole, roleLabel: response.user.role_label });
+  }
+
+  function handleLogout() {
+    aiStreamAbortRef.current?.();
+    aiStreamAbortRef.current = null;
+    accountAbortControllersRef.current.forEach((controller) => controller.abort());
+    accountAbortControllersRef.current.clear();
+    accountEpochRef.current += 1;
+    setAiRuntimeConfig(null);
+    resetLocalRulesAcceptance();
+    setAuthToken(null);
+    setUser(null);
+    setAiChatSession({ activeConversationId: "", conversations: [] });
+    setIsTourOpen(false);
+    setView("dashboard");
+    setFilter("all");
+    setData(null);
+    setOverview(null);
+    setMetricLayer(null);
+    setMetricSnapshots([]);
+    setTableLens(null);
+    setMobileActions(null);
+    setError(null);
+    dispatchOperationError({ type: "reset" });
+    setIsLoading(true);
+    setIsRescanning(false);
+    setIsRefreshingSnapshot(false);
   }
 
   if (!user) {
     return <LoginView onLogin={handleLogin} />;
+  }
+
+  const desktopActiveContent = !isLoading && data && (
+    <>
+      {view === "dashboard" && (
+        <DashboardView
+          data={data}
+          overview={overview}
+          onOpenDataCenter={() => setView("data-center")}
+          onOpenAi={() => setView("ai-diagnosis")}
+          onOpenSettings={() => setView("settings")}
+          {...accountBoundary}
+        />
+      )}
+      {view === "analytics" && <AnalyticsCenterView overview={overview} onOpenAi={() => setView("ai-diagnosis")} />}
+      {view === "action-center" && (
+        <ActionCenterView
+          onOpenAi={() => setView("ai-diagnosis")}
+          onOpenDataCenter={() => setView("data-center")}
+          {...accountBoundary}
+        />
+      )}
+      {view === "table-lens" && <StatementTableLensView lens={tableLens} />}
+      {view === "data-center" && (
+        <DataCenterView
+          data={data}
+          reports={reports}
+          filter={filter}
+          filterCounts={filterCounts}
+          onFilterChange={setFilter}
+          metricLayer={metricLayer}
+          lens={tableLens}
+        />
+      )}
+      {view === "ai-diagnosis" && <AiDiagnosisView data={data} overview={overview} session={aiChatSession} onSessionChange={setAiChatSession} onStreamAbortReady={registerAiStreamAbort} />}
+      {view === "settings" && <SettingsView data={data} user={user} {...accountBoundary} />}
+      {view === "architecture" && <ArchitectureView data={data} overview={overview} metricLayer={metricLayer} />}
+    </>
+  );
+
+  if (isPhoneLayout) {
+    const mobileActiveContent = !isLoading && data && (
+      <>
+        {view === "dashboard" && (
+          <MobileDashboard
+            overview={overview}
+            fallbackPeriod={data.summary.latest_period}
+            actions={mobileActions?.items ?? null}
+            onOpenAnalytics={() => setView("analytics")}
+            onOpenActionCenter={() => setView("action-center")}
+          />
+        )}
+        {view === "analytics" && <MobileAnalytics overview={overview} onOpenAi={() => setView("ai-diagnosis")} />}
+        {view === "action-center" && (
+          <ActionCenterView
+            onOpenAi={() => setView("ai-diagnosis")}
+            onOpenDataCenter={() => setView("data-center")}
+            variant="mobile"
+            onActionsChange={setMobileActions}
+            {...accountBoundary}
+          />
+        )}
+        {view === "table-lens" && (
+          <div className="mobile-secondary-page">
+            <StatementTableLensView lens={tableLens} variant="mobile" />
+          </div>
+        )}
+        {view === "data-center" && (
+          <div className="mobile-secondary-page">
+            <DataCenterView
+              data={data}
+              reports={reports}
+              filter={filter}
+              filterCounts={filterCounts}
+              onFilterChange={setFilter}
+              metricLayer={metricLayer}
+              lens={tableLens}
+              variant="mobile"
+            />
+          </div>
+        )}
+        {view === "ai-diagnosis" && (
+          <AiChatWorkspace
+            data={data}
+            overview={overview}
+            variant="mobile"
+            session={aiChatSession}
+            onSessionChange={setAiChatSession}
+            onNavigateDataCenter={() => setView("data-center")}
+            onStreamAbortReady={registerAiStreamAbort}
+          />
+        )}
+        {view === "settings" && (
+          <div className="mobile-secondary-page">
+            <SettingsView data={data} user={user} {...accountBoundary} />
+          </div>
+        )}
+        {view === "architecture" && (
+          <div className="mobile-secondary-page">
+            <ArchitectureView data={data} overview={overview} metricLayer={metricLayer} />
+          </div>
+        )}
+      </>
+    );
+    return (
+      <>
+        <MobileAppShell
+          view={view}
+          period={overview?.latest_period ?? data?.summary.latest_period ?? null}
+          roleLabel={user.roleLabel}
+          userName={user.name}
+          isLoading={isLoading}
+          isRescanning={isRescanning}
+          isRefreshingSnapshot={isRefreshingSnapshot}
+          rescanError={operationErrors.rescan}
+          refreshSnapshotError={operationErrors.refresh}
+          loadError={error}
+          onRetryLoad={loadReports}
+          onNavigate={setView}
+          onRescan={handleRescan}
+          onRefreshSnapshot={handleRefreshMetricSnapshot}
+          onOpenHelp={() => setIsTourOpen(true)}
+          onLogout={handleLogout}
+        >
+          {isLoading && <MobileDashboardSkeleton />}
+          {mobileActiveContent}
+        </MobileAppShell>
+        <ProductTour open={isTourOpen} mobile onClose={() => setIsTourOpen(false)} onNavigate={handleTourNavigate} />
+      </>
+    );
   }
 
   return (
@@ -389,7 +736,12 @@ export function App() {
           {primaryNavItems.map((item) => {
             const Icon = item.icon;
             return (
-              <button className={view === item.key ? "nav-item active" : "nav-item"} key={item.key} onClick={() => setView(item.key)}>
+              <button
+                className={view === item.key ? "nav-item active" : "nav-item"}
+                key={item.key}
+                data-tour={`nav-${item.key}`}
+                onClick={() => setView(item.key)}
+              >
                 <Icon size={18} />
                 <span>
                   <strong>{item.label}</strong>
@@ -400,59 +752,26 @@ export function App() {
           })}
         </nav>
         <SidebarOperatorPanel
-          data={data}
-          overview={overview}
-          metricSnapshot={latestMetricSnapshot}
           isLoading={isLoading}
           isRescanning={isRescanning}
           isRefreshingSnapshot={isRefreshingSnapshot}
           user={user}
           onRescan={handleRescan}
           onRefreshSnapshot={handleRefreshMetricSnapshot}
-          onLogout={() => {
-            setAuthToken(null);
-            setUser(null);
-          }}
+          onLogout={handleLogout}
+          onOpenHelp={() => setIsTourOpen(true)}
         />
       </aside>
 
       <section className="content-shell">
-        {error && <ErrorNotice message={error} />}
+        <DesktopOperationErrors initialError={error} rescanError={operationErrors.rescan} refreshError={operationErrors.refresh} />
         {isLoading && <LoadingPanel />}
-        {!isLoading && data && (
-          <>
-            {view === "dashboard" && (
-              <DashboardView
-                data={data}
-                overview={overview}
-                onOpenDataCenter={() => setView("data-center")}
-                onOpenAi={() => setView("ai-diagnosis")}
-                onOpenSettings={() => setView("settings")}
-              />
-            )}
-            {view === "analytics" && <AnalyticsCenterView overview={overview} onOpenAi={() => setView("ai-diagnosis")} />}
-            {view === "action-center" && <ActionCenterView onOpenAi={() => setView("ai-diagnosis")} onOpenDataCenter={() => setView("data-center")} />}
-            {view === "table-lens" && <StatementTableLensView lens={tableLens} />}
-            {view === "data-center" && (
-              <DataCenterView
-                data={data}
-                reports={reports}
-                filter={filter}
-                filterCounts={filterCounts}
-                onFilterChange={setFilter}
-                metricLayer={metricLayer}
-                lens={tableLens}
-              />
-            )}
-            {view === "ai-diagnosis" && <AiDiagnosisView data={data} overview={overview} session={aiChatSession} onSessionChange={setAiChatSession} />}
-            {view === "settings" && <SettingsView data={data} user={user} />}
-            {view === "architecture" && <ArchitectureView data={data} overview={overview} metricLayer={metricLayer} />}
-          </>
-        )}
+        {desktopActiveContent}
       </section>
       {!isLoading && data && view !== "ai-diagnosis" && (
-        <FloatingAiAssistant data={data} overview={overview} session={aiChatSession} onSessionChange={setAiChatSession} />
+        <FloatingAiAssistant data={data} overview={overview} session={aiChatSession} onSessionChange={setAiChatSession} onStreamAbortReady={registerAiStreamAbort} />
       )}
+      <ProductTour open={isTourOpen} onClose={() => setIsTourOpen(false)} onNavigate={handleTourNavigate} />
     </main>
   );
 }
@@ -462,9 +781,15 @@ interface LoginCredentials {
   password: string;
 }
 
-function LoginView({ onLogin }: { onLogin: (credentials: LoginCredentials) => Promise<void> }) {
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
+export function LoginView({
+  onLogin,
+  demoLogin = publicDemoLoginDefaults,
+}: {
+  onLogin: (credentials: LoginCredentials) => Promise<void>;
+  demoLogin?: PublicDemoLoginDefaults;
+}) {
+  const [username, setUsername] = useState(demoLogin.username);
+  const [password, setPassword] = useState(demoLogin.password);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
@@ -507,6 +832,12 @@ function LoginView({ onLogin }: { onLogin: (credentials: LoginCredentials) => Pr
           <span>行动闭环</span>
           <span>审计留痕</span>
         </div>
+        {demoLogin.enabled && (
+          <p className="login-demo-note">
+            <strong>公开演示账号已预填</strong>
+            点击“进入系统”即可体验完整功能。
+          </p>
+        )}
         <form className="login-form" onSubmit={submitLogin}>
           <label>
             <span>账号</span>
@@ -560,9 +891,6 @@ function LoginView({ onLogin }: { onLogin: (credentials: LoginCredentials) => Pr
 }
 
 function SidebarOperatorPanel({
-  data,
-  overview,
-  metricSnapshot,
   isLoading,
   isRescanning,
   isRefreshingSnapshot,
@@ -570,10 +898,8 @@ function SidebarOperatorPanel({
   onRescan,
   onRefreshSnapshot,
   onLogout,
+  onOpenHelp,
 }: {
-  data: ReportScanResponse | null;
-  overview: DashboardOverviewResponse | null;
-  metricSnapshot: MetricSnapshotSummary | null;
   isLoading: boolean;
   isRescanning: boolean;
   isRefreshingSnapshot: boolean;
@@ -581,47 +907,35 @@ function SidebarOperatorPanel({
   onRescan: () => void;
   onRefreshSnapshot: () => void;
   onLogout: () => void;
+  onOpenHelp: () => void;
 }) {
-  const [isPanelCollapsed, setIsPanelCollapsed] = useState(false);
-  const primaryRisk = overview?.risk_signals[0];
-  const periodRange = data ? `${data.summary.first_period ?? "待确认"} 至 ${data.summary.latest_period ?? "待确认"}` : "等待扫描";
-  const latestPeriod = overview?.latest_period ?? data?.summary.latest_period ?? "待确认";
-  const snapshotLabel = metricSnapshot ? formatSnapshotTime(metricSnapshot.generated_at) : "未生成";
+  const [isPanelCollapsed, setIsPanelCollapsed] = useState(true);
 
   useEffect(() => {
     setIsPanelCollapsed(false);
-    const timer = window.setTimeout(() => setIsPanelCollapsed(true), 3000);
+    const timer = window.setTimeout(() => setIsPanelCollapsed(true), 2800);
     return () => window.clearTimeout(timer);
-  }, [periodRange, latestPeriod, primaryRisk?.title, snapshotLabel, user.roleLabel, user.name]);
+  }, [user.roleLabel, user.name]);
 
   return (
-    <div className={isPanelCollapsed ? "side-operator-panel collapsed" : "side-operator-panel"} aria-label="身份与系统操作">
+    <div className={isPanelCollapsed ? "side-operator-panel collapsed" : "side-operator-panel"} aria-label="身份与系统操作" data-tour="help-dock">
       <div className="operator-identity">
         <ShieldCheck size={18} />
         <span>
           <strong>{user.roleLabel}</strong>
           <small>{user.name}</small>
         </span>
-        {isPanelCollapsed && (
-          <button className="operator-expand-chip" type="button" onClick={() => setIsPanelCollapsed(false)} aria-label="展开身份与系统操作">
-            展开
-          </button>
-        )}
+        <button className="operator-help-button compact" type="button" onClick={onOpenHelp} data-tour="help" title="打开产品导引">
+          <CircleHelp size={15} />
+          <span>帮助</span>
+        </button>
       </div>
       {isPanelCollapsed ? (
-        <button className="operator-status-capsule" type="button" onClick={() => setIsPanelCollapsed(false)} aria-label="展开经营状态摘要">
-          <span>数据 {data?.summary.first_period ?? "待确认"}-{latestPeriod}</span>
-          <span>快照 {snapshotLabel}</span>
-          <span>风险 {primaryRisk?.title ?? "平稳"}</span>
+        <button className="operator-expand-chip full" type="button" onClick={() => setIsPanelCollapsed(false)} aria-label="展开系统操作">
+          更多操作
         </button>
       ) : (
         <>
-          <div className="operator-meta">
-            <span>数据 {periodRange}</span>
-            <span>最新月 {latestPeriod}</span>
-            <span>指标快照 {snapshotLabel}</span>
-            <span>风险 {primaryRisk?.title ?? "暂无严重风险"}</span>
-          </div>
           <div className="operator-actions">
             <button
               className="operator-action primary"
@@ -642,21 +956,13 @@ function SidebarOperatorPanel({
               <span>退出</span>
             </button>
           </div>
+          <button className="operator-expand-chip full" type="button" onClick={() => setIsPanelCollapsed(true)} aria-label="收起系统操作">
+            收起
+          </button>
         </>
       )}
     </div>
   );
-}
-
-function formatSnapshotTime(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "待确认";
-  return date.toLocaleString("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }
 
 /** 后端一律返回 ISO 时间戳，落到界面上必须换成本地时区的人话。 */
@@ -673,13 +979,31 @@ function formatTimestamp(value: string | null | undefined) {
   });
 }
 
-function ErrorNotice({ message }: { message: string }) {
+function ErrorNotice({ message, title = "接口未连通" }: { message: string; title?: string }) {
   return (
-    <section className="notice error">
+    <section className="notice error" role="alert">
       <AlertTriangle size={18} />
-      <strong>接口未连通</strong>
+      <strong>{title}</strong>
       <span>{message}</span>
     </section>
+  );
+}
+
+export function DesktopOperationErrors({
+  initialError,
+  rescanError,
+  refreshError,
+}: {
+  initialError: string | null;
+  rescanError: string | null;
+  refreshError: string | null;
+}) {
+  return (
+    <>
+      {initialError && <ErrorNotice message={initialError} />}
+      {rescanError && <ErrorNotice title="重新扫描失败" message={rescanError} />}
+      {refreshError && <ErrorNotice title="指标刷新失败" message={refreshError} />}
+    </>
   );
 }
 
@@ -701,14 +1025,18 @@ function DashboardView({
   onOpenDataCenter,
   onOpenAi,
   onOpenSettings,
+  accountEpoch,
+  isAccountEpochCurrent,
+  registerAccountAbort,
 }: {
   data: ReportScanResponse;
   overview: DashboardOverviewResponse | null;
   onOpenDataCenter: () => void;
   onOpenAi: () => void;
   onOpenSettings: () => void;
-}) {
+} & AccountAsyncBoundary) {
   const latest = overview?.latest_metric;
+  const canAskAi = hasUsableAiContext(overview);
   const [settings, setSettings] = useState<ManagementSettings | null>(null);
   const [exportAudit, setExportAudit] = useState<ExportAuditEntry[]>([]);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
@@ -718,6 +1046,9 @@ function DashboardView({
   const [isChartInsightLoading, setIsChartInsightLoading] = useState(false);
   const [isAiConfigOpen, setIsAiConfigOpen] = useState(false);
   const pendingInsightRef = useRef<{ title: string; question: string } | null>(null);
+  const mountedRef = useRef(false);
+  const exportAbortRef = useRef<AbortController | null>(null);
+  const insightAbortRef = useRef<AbortController | null>(null);
   const primaryRisk = overview?.risk_signals[0] ?? null;
   const headline =
     overview?.latest_period && primaryRisk
@@ -725,6 +1056,15 @@ function DashboardView({
       : overview?.latest_period && latest
         ? `${overview.latest_period} 先看利润、现金、库存和负债四件事。`
       : "数据底座已可用，等待指标层接入。";
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      exportAbortRef.current?.abort();
+      insightAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -742,30 +1082,57 @@ function DashboardView({
     };
   }, []);
 
-  async function refreshAudit() {
+  async function refreshAudit(signal?: AbortSignal) {
     try {
-      setExportAudit(await fetchExportAudit());
+      const response = await fetchExportAudit(signal);
+      if (mountedRef.current && isAccountEpochCurrent(accountEpoch) && !signal?.aborted) setExportAudit(response);
     } catch {
-      setExportAudit([]);
+      if (mountedRef.current && isAccountEpochCurrent(accountEpoch) && !signal?.aborted) setExportAudit([]);
     }
   }
 
   async function handleExportReport() {
+    exportAbortRef.current?.abort();
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
+    const unregisterAbort = registerAccountAbort(controller);
     setIsExporting(true);
     setExportMessage(null);
     try {
-      const response = await exportManagementReport(overview?.latest_period ?? data.summary.latest_period);
+      const response = await exportManagementReport(overview?.latest_period ?? data.summary.latest_period, controller.signal);
+      if (!mountedRef.current || !isAccountEpochCurrent(accountEpoch) || controller.signal.aborted) return;
       downloadTextFile(response.file_name, response.content, response.content_type);
       setExportMessage(`已生成 ${response.file_name}，审计编号 #${response.audit_id}。`);
-      await refreshAudit();
+      await refreshAudit(controller.signal);
     } catch (error) {
-      setExportMessage(error instanceof Error ? `导出失败：${error.message}` : "导出失败。");
+      if (mountedRef.current && isAccountEpochCurrent(accountEpoch) && !controller.signal.aborted && !isAbortError(error)) {
+        setExportMessage(error instanceof Error ? `导出失败：${error.message}` : "导出失败。");
+      }
     } finally {
-      setIsExporting(false);
+      unregisterAbort();
+      if (exportAbortRef.current === controller) exportAbortRef.current = null;
+      if (mountedRef.current && isAccountEpochCurrent(accountEpoch)) setIsExporting(false);
     }
   }
 
   async function handleChartInsight(title: string, question: string) {
+    if (!canAskAi) {
+      pendingInsightRef.current = null;
+      setChartInsightTitle(title);
+      setChartInsight({
+        mode: "local_rules",
+        provider: "local",
+        model: null,
+        period_key: overview?.latest_period ?? data.summary.latest_period,
+        conclusion: "最新期间暂无可用于 AI 解读的经营指标。",
+        confidence: 0,
+        evidence: [],
+        actions: ["先到数据中心补齐并确认至少一项本期经营指标，再发起图表追问。"],
+        gaps: ["当前只有期间或质量元数据，没有已观测经营数值。"],
+        raw_text: null,
+      });
+      return;
+    }
     if (!getAiRuntimeConfigSummary() && !hasAcceptedLocalRules()) {
       pendingInsightRef.current = { title, question };
       setIsAiConfigOpen(true);
@@ -774,11 +1141,16 @@ function DashboardView({
     setIsChartInsightLoading(true);
     setChartInsightTitle(title);
     setChartInsight(null);
+    insightAbortRef.current?.abort();
+    const controller = new AbortController();
+    insightAbortRef.current = controller;
+    const unregisterAbort = registerAccountAbort(controller);
     try {
-      const response = await fetchAiDiagnosis(question, overview?.latest_period ?? data.summary.latest_period);
+      const response = await fetchAiDiagnosis(question, overview?.latest_period ?? data.summary.latest_period, [], controller.signal);
+      if (!mountedRef.current || !isAccountEpochCurrent(accountEpoch) || controller.signal.aborted) return;
       setChartInsight(response);
     } catch (error) {
-      setChartInsight({
+      if (mountedRef.current && isAccountEpochCurrent(accountEpoch) && !controller.signal.aborted && !isAbortError(error)) setChartInsight({
         mode: "local_rules",
         provider: "local",
         model: null,
@@ -791,33 +1163,43 @@ function DashboardView({
         raw_text: null,
       });
     } finally {
-      setIsChartInsightLoading(false);
+      unregisterAbort();
+      if (insightAbortRef.current === controller) {
+        insightAbortRef.current = null;
+        if (mountedRef.current && isAccountEpochCurrent(accountEpoch)) setIsChartInsightLoading(false);
+      }
     }
   }
 
   return (
-    <div className="page-stack">
-      <section className="executive-focus-hero">
-        <div className="focus-copy">
+    <div className="page-stack dashboard-home">
+      <section className="executive-focus-hero" data-tour="home-focus">
+        <div className="focus-atmosphere" aria-hidden="true" />
+        <div className="focus-topbar">
           <p className="panel-kicker">老板今天先看这个</p>
-          <h2>{headline}</h2>
-          <p>{primaryRisk?.detail ?? overview?.management_summary[0] ?? "系统会把经营结果、风险和行动压缩到首页第一屏，报表缺口放到数据中心处理。"}</p>
-          <div className="focus-actions">
-            <button className="primary-button icon-button" onClick={onOpenAi}>
-              <Bot size={17} />
-              <span>让 AI 给处理顺序</span>
-            </button>
-            <button className="secondary-button icon-button" onClick={handleExportReport} disabled={isExporting}>
-              <FileSearch size={17} />
-              <span>{isExporting ? "生成中" : "导出经营会报告"}</span>
-            </button>
-          </div>
+          <span className="focus-period-chip">{overview?.latest_period ?? data.summary.latest_period ?? "待确认"}</span>
         </div>
-        <div className="focus-risk-card">
-          <span>首要风险</span>
-          <strong>{primaryRisk?.title ?? "暂无严重风险"}</strong>
-          <p>{primaryRisk?.action ?? "保持利润质量、现金安全线和库存周转的月度复盘。"}</p>
-          <button onClick={onOpenAi}>追问原因</button>
+        <div className="focus-main">
+          <div className="focus-copy">
+            <h2>{headline}</h2>
+            <p>{primaryRisk?.detail ?? overview?.management_summary[0] ?? "系统会把经营结果、风险和行动压缩到首页第一屏，报表缺口放到数据中心处理。"}</p>
+            <div className="focus-actions">
+              <button className="primary-button icon-button" onClick={onOpenAi}>
+                <Bot size={17} />
+                <span>让 AI 给处理顺序</span>
+              </button>
+              <button className="secondary-button icon-button" onClick={handleExportReport} disabled={isExporting}>
+                <FileSearch size={17} />
+                <span>{isExporting ? "生成中" : "导出经营会报告"}</span>
+              </button>
+            </div>
+          </div>
+          <aside className="focus-risk-card">
+            <span>首要风险</span>
+            <strong>{primaryRisk?.title ?? "暂无严重风险"}</strong>
+            <p>{primaryRisk?.action ?? "保持利润质量、现金安全线和库存周转的月度复盘。"}</p>
+            <button type="button" onClick={onOpenAi}>追问原因</button>
+          </aside>
         </div>
       </section>
 
@@ -836,19 +1218,19 @@ function DashboardView({
         onOpenSettings={onOpenSettings}
       />
 
-      {overview ? <ExecutivePanorama overview={overview} settings={settings} onChartInsight={handleChartInsight} /> : null}
+      {overview ? <ExecutivePanorama overview={overview} settings={settings} onChartInsight={handleChartInsight} canAskAi={canAskAi} /> : null}
 
       {(chartInsightTitle || isChartInsightLoading) && (
         <ChartInsightPanel title={chartInsightTitle ?? "图表解读"} diagnosis={chartInsight} isLoading={isChartInsightLoading} />
       )}
 
+      {overview?.trends.length ? <TrendBoard trends={overview.trends} /> : null}
+
       <section className="insight-grid executive-insights compact-insights">
-        <RiskPanel risks={overview?.risk_signals ?? []} />
+        <RiskPanel risks={overview?.risk_signals ?? []} overview={overview} />
         <ManagementSummaryPanel overview={overview} />
         {(exportMessage || exportAudit.length > 0) && <ExportCloseLoop message={exportMessage} audit={exportAudit} />}
       </section>
-
-      {overview?.trends.length ? <TrendBoard trends={overview.trends} /> : null}
 
       <AiConfigDialog
         open={isAiConfigOpen}
@@ -876,13 +1258,28 @@ function DashboardView({
   }
 }
 
-function ActionCenterView({ onOpenAi, onOpenDataCenter }: { onOpenAi: () => void; onOpenDataCenter: () => void }) {
+function ActionCenterView({
+  onOpenAi,
+  onOpenDataCenter,
+  variant = "desktop",
+  onActionsChange,
+  accountEpoch,
+  isAccountEpochCurrent,
+  registerAccountAbort,
+}: {
+  onOpenAi: () => void;
+  onOpenDataCenter: () => void;
+  variant?: "desktop" | "mobile";
+  onActionsChange?: (response: ActionCenterResponse) => void;
+} & AccountAsyncBoundary) {
   const [actionCenter, setActionCenter] = useState<ActionCenterResponse | null>(null);
   const [isLoadingActions, setIsLoadingActions] = useState(true);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionFetchError, setActionFetchError] = useState<string | null>(null);
+  const [actionMutationError, setActionMutationError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [updatingActionId, setUpdatingActionId] = useState<string | null>(null);
   const [isManualFormOpen, setIsManualFormOpen] = useState(false);
+  const [manualActionErrors, setManualActionErrors] = useState<Partial<Record<"title" | "evidence" | "next_action" | "due_date", string>>>({});
   const [manualAction, setManualAction] = useState<ActionItemCreate>({
     title: "",
     period_key: "",
@@ -892,58 +1289,98 @@ function ActionCenterView({ onOpenAi, onOpenDataCenter }: { onOpenAi: () => void
     evidence: "",
     next_action: "",
   });
+  const mountedRef = useRef(false);
+  const loadGenerationRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const mutationAbortControllersRef = useRef(new Set<AbortController>());
+  const manualActionFormRef = useRef<HTMLFormElement | null>(null);
 
-  const loadActionCenter = useMemo(
-    () => (cancelledRef?: { current: boolean }) => {
+  const loadActionCenter = useCallback(
+    () => {
+      loadAbortRef.current?.abort();
+      const controller = new AbortController();
+      loadAbortRef.current = controller;
+      const generation = ++loadGenerationRef.current;
+      const unregisterAbort = registerAccountAbort(controller);
       setIsLoadingActions(true);
-      fetchActionCenter()
+      setActionFetchError(null);
+      fetchActionCenter(controller.signal)
         .then((response) => {
-          if (!cancelledRef?.current) {
+          if (mountedRef.current && generation === loadGenerationRef.current && isAccountEpochCurrent(accountEpoch) && !controller.signal.aborted) {
             setActionCenter(response);
-            setActionError(null);
+            onActionsChange?.(response);
+            setActionFetchError(null);
           }
         })
         .catch((error: Error) => {
-          if (!cancelledRef?.current) setActionError(`行动中心读取失败：${error.message}`);
+          if (mountedRef.current && generation === loadGenerationRef.current && isAccountEpochCurrent(accountEpoch) && !controller.signal.aborted && !isAbortError(error)) {
+            setActionFetchError(`行动中心读取失败：${error.message}`);
+          }
         })
         .finally(() => {
-          if (!cancelledRef?.current) setIsLoadingActions(false);
+          unregisterAbort();
+          if (loadAbortRef.current === controller) loadAbortRef.current = null;
+          if (mountedRef.current && generation === loadGenerationRef.current && isAccountEpochCurrent(accountEpoch)) setIsLoadingActions(false);
         });
     },
-    [],
+    [accountEpoch, isAccountEpochCurrent, onActionsChange, registerAccountAbort],
   );
 
   useEffect(() => {
-    const cancelledRef = { current: false };
-    loadActionCenter(cancelledRef);
+    mountedRef.current = true;
+    loadActionCenter();
     return () => {
-      cancelledRef.current = true;
+      mountedRef.current = false;
+      loadGenerationRef.current += 1;
+      loadAbortRef.current?.abort();
+      mutationAbortControllersRef.current.forEach((controller) => controller.abort());
+      mutationAbortControllersRef.current.clear();
     };
   }, [loadActionCenter]);
 
   async function handleUpdateAction(actionId: string, payload: ActionItemUpdate) {
+    const controller = new AbortController();
+    mutationAbortControllersRef.current.add(controller);
+    const unregisterAbort = registerAccountAbort(controller);
     setUpdatingActionId(actionId);
     setActionMessage(null);
-    setActionError(null);
+    setActionMutationError(null);
     try {
-      await updateActionItem(actionId, payload);
+      await updateActionItem(actionId, payload, controller.signal);
+      if (!mountedRef.current || !isAccountEpochCurrent(accountEpoch) || controller.signal.aborted) return;
       setActionMessage("行动状态已保存，并写入审计记录。");
       loadActionCenter();
     } catch (error) {
-      setActionError(error instanceof Error ? `行动更新失败：${error.message}` : "行动更新失败。");
+      if (mountedRef.current && isAccountEpochCurrent(accountEpoch) && !controller.signal.aborted && !isAbortError(error)) {
+        setActionMutationError(error instanceof Error ? `行动更新失败：${error.message}` : "行动更新失败。");
+      }
     } finally {
-      setUpdatingActionId(null);
+      unregisterAbort();
+      mutationAbortControllersRef.current.delete(controller);
+      if (mountedRef.current && isAccountEpochCurrent(accountEpoch)) setUpdatingActionId(null);
     }
   }
 
   async function handleCreateAction(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!manualAction.title.trim() || !manualAction.evidence.trim() || !manualAction.next_action.trim()) {
-      setActionError("请至少填写行动标题、证据和下一步动作。");
+    const validationErrors: typeof manualActionErrors = {};
+    if (!manualAction.title.trim()) validationErrors.title = "请填写行动标题。";
+    if (!manualAction.evidence.trim()) validationErrors.evidence = "请填写行动证据。";
+    if (!manualAction.next_action.trim()) validationErrors.next_action = "请填写下一步动作。";
+    if (manualAction.due_date && !/^\d{4}-\d{2}-\d{2}$/.test(manualAction.due_date)) validationErrors.due_date = "请使用有效日期。";
+    if (Object.keys(validationErrors).length) {
+      setManualActionErrors(validationErrors);
+      window.requestAnimationFrame(() => {
+        if (!mountedRef.current) return;
+        manualActionFormRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+      });
       return;
     }
+    const controller = new AbortController();
+    mutationAbortControllersRef.current.add(controller);
+    const unregisterAbort = registerAccountAbort(controller);
     setUpdatingActionId("manual-new");
-    setActionError(null);
+    setActionMutationError(null);
     setActionMessage(null);
     try {
       await createActionItem({
@@ -954,21 +1391,162 @@ function ActionCenterView({ onOpenAi, onOpenDataCenter }: { onOpenAi: () => void
         due_date: manualAction.due_date?.trim() || null,
         evidence: manualAction.evidence.trim(),
         next_action: manualAction.next_action.trim(),
-      });
+      }, controller.signal);
+      if (!mountedRef.current || !isAccountEpochCurrent(accountEpoch) || controller.signal.aborted) return;
       setManualAction({ title: "", period_key: "", priority: "P1", owner: "", due_date: "", evidence: "", next_action: "" });
+      setManualActionErrors({});
       setIsManualFormOpen(false);
       setActionMessage("人工行动项已创建，并进入行动中心跟进队列。");
       loadActionCenter();
     } catch (error) {
-      setActionError(error instanceof Error ? `行动创建失败：${error.message}` : "行动创建失败。");
+      if (mountedRef.current && isAccountEpochCurrent(accountEpoch) && !controller.signal.aborted && !isAbortError(error)) {
+        setActionMutationError(error instanceof Error ? `行动创建失败：${error.message}` : "行动创建失败。");
+      }
     } finally {
-      setUpdatingActionId(null);
+      unregisterAbort();
+      mutationAbortControllersRef.current.delete(controller);
+      if (mountedRef.current && isAccountEpochCurrent(accountEpoch)) setUpdatingActionId(null);
     }
   }
 
   const items = actionCenter?.items ?? [];
+  const mobileActionState = buildMobileActionViewState(actionCenter, isLoadingActions, actionFetchError);
   const p0Items = items.filter((item) => item.priority === "P0");
   const firstAction = items[0];
+  const manualActionErrorCount = Object.values(manualActionErrors).filter(Boolean).length;
+  const manualActionForm = (
+    <form className="manual-action-form" ref={manualActionFormRef} onSubmit={handleCreateAction} noValidate>
+      {manualActionErrorCount > 0 && (
+        <div className="manual-action-error-summary" role="alert" aria-live="assertive">
+          请检查 {manualActionErrorCount} 个必填项或格式问题后再保存。
+        </div>
+      )}
+      <label className="manual-action-field" htmlFor="manual-action-title">
+        <span>行动标题 <b aria-hidden="true">*</b></span>
+        <input
+          id="manual-action-title"
+          value={manualAction.title}
+          onChange={(event) => {
+            setManualAction((current) => ({ ...current, title: event.target.value }));
+            setManualActionErrors((current) => ({ ...current, title: undefined }));
+          }}
+          placeholder="例如：复盘现金回款节奏"
+          required
+          aria-invalid={Boolean(manualActionErrors.title)}
+          aria-describedby={manualActionErrors.title ? "manual-action-title-error" : undefined}
+        />
+        {manualActionErrors.title && <small id="manual-action-title-error" className="manual-action-field-error">{manualActionErrors.title}</small>}
+      </label>
+      <div className="manual-action-row">
+        <label className="manual-action-field" htmlFor="manual-action-priority">
+          <span>优先级</span>
+          <select id="manual-action-priority" value={manualAction.priority} onChange={(event) => setManualAction((current) => ({ ...current, priority: event.target.value as "P0" | "P1" | "P2" }))}>
+            <option value="P0">P0 今日优先</option>
+            <option value="P1">P1 本周推进</option>
+            <option value="P2">P2 数据补齐</option>
+          </select>
+        </label>
+        <label className="manual-action-field" htmlFor="manual-action-owner">
+          <span>负责人</span>
+          <input id="manual-action-owner" value={manualAction.owner ?? ""} onChange={(event) => setManualAction((current) => ({ ...current, owner: event.target.value }))} placeholder="例如：财务负责人" />
+        </label>
+        <label className="manual-action-field" htmlFor="manual-action-due-date">
+          <span>截止日期</span>
+          <input
+            id="manual-action-due-date"
+            type="date"
+            value={manualAction.due_date ?? ""}
+            onChange={(event) => {
+              setManualAction((current) => ({ ...current, due_date: event.target.value }));
+              setManualActionErrors((current) => ({ ...current, due_date: undefined }));
+            }}
+            aria-invalid={Boolean(manualActionErrors.due_date)}
+            aria-describedby={manualActionErrors.due_date ? "manual-action-due-date-error" : undefined}
+          />
+          {manualActionErrors.due_date && <small id="manual-action-due-date-error" className="manual-action-field-error">{manualActionErrors.due_date}</small>}
+        </label>
+      </div>
+      <label className="manual-action-field" htmlFor="manual-action-evidence">
+        <span>行动证据 <b aria-hidden="true">*</b></span>
+        <textarea id="manual-action-evidence" value={manualAction.evidence} onChange={(event) => {
+          setManualAction((current) => ({ ...current, evidence: event.target.value }));
+          setManualActionErrors((current) => ({ ...current, evidence: undefined }));
+        }} placeholder="为什么要做这件事？" required aria-invalid={Boolean(manualActionErrors.evidence)} aria-describedby={manualActionErrors.evidence ? "manual-action-evidence-error" : undefined} />
+        {manualActionErrors.evidence && <small id="manual-action-evidence-error" className="manual-action-field-error">{manualActionErrors.evidence}</small>}
+      </label>
+      <label className="manual-action-field" htmlFor="manual-action-next-action">
+        <span>下一步动作 <b aria-hidden="true">*</b></span>
+        <textarea id="manual-action-next-action" value={manualAction.next_action} onChange={(event) => {
+          setManualAction((current) => ({ ...current, next_action: event.target.value }));
+          setManualActionErrors((current) => ({ ...current, next_action: undefined }));
+        }} placeholder="谁先做什么？" required aria-invalid={Boolean(manualActionErrors.next_action)} aria-describedby={manualActionErrors.next_action ? "manual-action-next-action-error" : undefined} />
+        {manualActionErrors.next_action && <small id="manual-action-next-action-error" className="manual-action-field-error">{manualActionErrors.next_action}</small>}
+      </label>
+      <button className="primary-button icon-button" type="submit" disabled={updatingActionId === "manual-new"}>
+        <Plus size={17} />
+        <span>{updatingActionId === "manual-new" ? "创建中" : "保存行动项"}</span>
+      </button>
+    </form>
+  );
+
+  if (variant === "mobile") {
+    return (
+      <div className="page-stack mobile-action-page">
+        <section className="mobile-action-conclusion">
+          <p className="panel-kicker">行动中心</p>
+          <h2>{mobileActionState.headline}</h2>
+          <p>{mobileActionState.detail}</p>
+          {actionMutationError && <div className="chat-error">{actionMutationError}</div>}
+          {mobileActionState.canRetry && (
+            <button className="secondary-button icon-button" type="button" onClick={() => loadActionCenter()}>
+              <RefreshCw size={17} />
+              <span>重新读取行动项</span>
+            </button>
+          )}
+          {actionMessage && <div className="success-note">{actionMessage}</div>}
+        </section>
+
+        <section className="mobile-action-summary" aria-label="行动优先级汇总">
+          <MetricMini label="行动总数" value={mobileActionState.summary.total} />
+          <MetricMini label="P0 今日优先" value={mobileActionState.summary.p0} tone={mobileActionState.p0Tone} />
+          <MetricMini label="P1 本周推进" value={mobileActionState.summary.p1} />
+          <MetricMini label="P2 数据补齐" value={mobileActionState.summary.p2} />
+        </section>
+
+        <section className={`manual-action-panel mobile-action-create${isManualFormOpen ? "" : " collapsed"}`}>
+          <button
+            className="secondary-button icon-button"
+            type="button"
+            onClick={() => setIsManualFormOpen((open) => !open)}
+            aria-expanded={isManualFormOpen}
+          >
+            {isManualFormOpen ? <ChevronUp size={17} /> : <Plus size={17} />}
+            <span>{isManualFormOpen ? "收起表单" : "新增行动项"}</span>
+          </button>
+          {isManualFormOpen && <div className="mobile-action-form">{manualActionForm}</div>}
+        </section>
+
+        <section className="mobile-action-list" aria-label="按优先级排列的行动项">
+          {mobileActionState.orderedItems.map((item) => (
+            <ActionCard item={item} key={item.id} onUpdate={handleUpdateAction} isUpdating={updatingActionId === item.id} />
+          ))}
+          {mobileActionState.kind === "empty" && <p className="empty-note">当前没有待跟进的行动项。</p>}
+        </section>
+
+        <div className="mobile-action-actions">
+          <button className="primary-button icon-button" onClick={onOpenAi}>
+            <Bot size={17} />
+            <span>让 AI 细化动作</span>
+          </button>
+          <button className="secondary-button icon-button" onClick={onOpenDataCenter}>
+            <Database size={17} />
+            <span>核对证据</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="page-stack">
       <section className="hero-panel action-hero">
@@ -991,7 +1569,8 @@ function ActionCenterView({ onOpenAi, onOpenDataCenter }: { onOpenAi: () => void
         </div>
       </section>
 
-      {actionError && <div className="chat-error">{actionError}</div>}
+      {actionFetchError && <div className="chat-error">{actionFetchError}</div>}
+      {actionMutationError && <div className="chat-error">{actionMutationError}</div>}
       {actionMessage && <div className="success-note">{actionMessage}</div>}
       <section className="architecture-scoreboard">
         <MetricMini label="行动总数" value={isLoadingActions ? "读取中" : actionCenter?.summary.total ?? 0} />
@@ -1017,46 +1596,7 @@ function ActionCenterView({ onOpenAi, onOpenDataCenter }: { onOpenAi: () => void
             <span>{isManualFormOpen ? "收起表单" : "新增行动项"}</span>
           </button>
         </div>
-        {isManualFormOpen && (
-          <form className="manual-action-form" onSubmit={handleCreateAction}>
-            <input
-              value={manualAction.title}
-              onChange={(event) => setManualAction((current) => ({ ...current, title: event.target.value }))}
-              placeholder="行动标题，例如：复盘现金回款节奏"
-            />
-            <div className="manual-action-row">
-              <select value={manualAction.priority} onChange={(event) => setManualAction((current) => ({ ...current, priority: event.target.value as "P0" | "P1" | "P2" }))}>
-                <option value="P0">P0 今日优先</option>
-                <option value="P1">P1 本周推进</option>
-                <option value="P2">P2 数据补齐</option>
-              </select>
-              <input
-                value={manualAction.owner ?? ""}
-                onChange={(event) => setManualAction((current) => ({ ...current, owner: event.target.value }))}
-                placeholder="负责人"
-              />
-              <input
-                value={manualAction.due_date ?? ""}
-                onChange={(event) => setManualAction((current) => ({ ...current, due_date: event.target.value }))}
-                placeholder="截止日期"
-              />
-            </div>
-            <textarea
-              value={manualAction.evidence}
-              onChange={(event) => setManualAction((current) => ({ ...current, evidence: event.target.value }))}
-              placeholder="证据：为什么要做这件事？"
-            />
-            <textarea
-              value={manualAction.next_action}
-              onChange={(event) => setManualAction((current) => ({ ...current, next_action: event.target.value }))}
-              placeholder="下一步动作：谁先做什么？"
-            />
-            <button className="primary-button icon-button" type="submit" disabled={updatingActionId === "manual-new"}>
-              <Plus size={17} />
-              <span>{updatingActionId === "manual-new" ? "创建中" : "保存行动项"}</span>
-            </button>
-          </form>
-        )}
+        {isManualFormOpen && manualActionForm}
       </section>
 
       <section className="action-board">
@@ -1386,7 +1926,13 @@ function ExecutiveCommandCenter({ data, overview }: { data: ReportScanResponse; 
   );
 }
 
-function StatementTableLensView({ lens }: { lens: StatementTableLensResponse | null }) {
+function StatementTableLensView({
+  lens,
+  variant = "desktop",
+}: {
+  lens: StatementTableLensResponse | null;
+  variant?: "desktop" | "mobile";
+}) {
   const [statementType, setStatementType] = useState<"all" | "profit" | "balance_sheet">("all");
   const [yearFilter, setYearFilter] = useState<string>("all");
   const [periodFilter, setPeriodFilter] = useState<string>("all");
@@ -1477,7 +2023,7 @@ function StatementTableLensView({ lens }: { lens: StatementTableLensResponse | n
         </label>
       </section>
 
-      <FormalStatementBook lens={lens} period={activeStatementPeriod} onPeriodChange={setStatementPeriod} />
+      <FormalStatementBook lens={lens} period={activeStatementPeriod} onPeriodChange={setStatementPeriod} variant={variant} />
 
       <section className="table-lens-chart-grid">
         <ChartCard title="重点科目横向趋势" helper="默认取当前筛选下最新月份金额最大的科目，按月份横向比较。">
@@ -1496,7 +2042,13 @@ function StatementTableLensView({ lens }: { lens: StatementTableLensResponse | n
           </div>
           <span className="table-count">匹配 {filteredRows.length} 行</span>
         </div>
-        <div className="statement-table-wrap">
+        {variant === "mobile" && <p className="mobile-table-scroll-hint">左右滑动查看完整表格</p>}
+        <div
+          className="statement-table-wrap"
+          aria-label={variant === "mobile" ? "完整财务报表，可左右滑动" : undefined}
+          role={variant === "mobile" ? "region" : undefined}
+          tabIndex={variant === "mobile" ? 0 : undefined}
+        >
           <table className="statement-table">
             <thead>
               <tr>
@@ -1543,10 +2095,12 @@ function FormalStatementBook({
   lens,
   period,
   onPeriodChange,
+  variant,
 }: {
   lens: StatementTableLensResponse;
   period: string;
   onPeriodChange: (period: string) => void;
+  variant: "desktop" | "mobile";
 }) {
   const [expandedStatement, setExpandedStatement] = useState<"profit" | "balance" | null>(null);
   const periodRows = lens.rows.filter((row) => row.period_key === period);
@@ -1573,13 +2127,20 @@ function FormalStatementBook({
       </div>
 
       <div className="formal-statement-grid">
-        <ProfitStatementPanel entity={lens.summary.entity_name} period={period} rows={profitRows} onExpand={() => setExpandedStatement("profit")} />
+        <ProfitStatementPanel
+          entity={lens.summary.entity_name}
+          period={period}
+          rows={profitRows}
+          onExpand={() => setExpandedStatement("profit")}
+          variant={variant}
+        />
         <BalanceStatementPanel
           entity={lens.summary.entity_name}
           period={period}
           assetRows={assetRows}
           liabilityRows={liabilityRows}
           onExpand={() => setExpandedStatement("balance")}
+          variant={variant}
         />
       </div>
       {expandedStatement === "profit" && (
@@ -1589,7 +2150,7 @@ function FormalStatementBook({
           description="金额按 Excel 原始元展示，保留本期、本年累计、上期金额和来源单元格。"
           onClose={() => setExpandedStatement(null)}
         >
-          <ProfitStatementTable rows={profitRows} expanded />
+          <ProfitStatementTable rows={profitRows} expanded variant={variant} />
         </StatementFullscreenModal>
       )}
       {expandedStatement === "balance" && (
@@ -1599,7 +2160,7 @@ function FormalStatementBook({
           description="左右两栏按权威资产负债表格式列报，便于同时看资产结构和资金来源。"
           onClose={() => setExpandedStatement(null)}
         >
-          <BalanceStatementTable assetRows={assetRows} liabilityRows={liabilityRows} expanded />
+          <BalanceStatementTable assetRows={assetRows} liabilityRows={liabilityRows} expanded variant={variant} />
         </StatementFullscreenModal>
       )}
     </section>
@@ -1611,11 +2172,13 @@ function ProfitStatementPanel({
   period,
   rows,
   onExpand,
+  variant,
 }: {
   entity: string | null;
   period: string;
   rows: StatementTableRow[];
   onExpand: () => void;
+  variant: "desktop" | "mobile";
 }) {
   return (
     <article className="formal-statement-card profit-card">
@@ -1634,7 +2197,7 @@ function ProfitStatementPanel({
           <span>单位：元</span>
         </div>
       </div>
-      <ProfitStatementTable rows={rows} />
+      <ProfitStatementTable rows={rows} variant={variant} />
     </article>
   );
 }
@@ -1645,12 +2208,14 @@ function BalanceStatementPanel({
   assetRows,
   liabilityRows,
   onExpand,
+  variant,
 }: {
   entity: string | null;
   period: string;
   assetRows: StatementTableRow[];
   liabilityRows: StatementTableRow[];
   onExpand: () => void;
+  variant: "desktop" | "mobile";
 }) {
   return (
     <article className="formal-statement-card balance-card">
@@ -1669,15 +2234,30 @@ function BalanceStatementPanel({
           <span>单位：元</span>
         </div>
       </div>
-      <BalanceStatementTable assetRows={assetRows} liabilityRows={liabilityRows} />
+      <BalanceStatementTable assetRows={assetRows} liabilityRows={liabilityRows} variant={variant} />
     </article>
   );
 }
 
-function ProfitStatementTable({ rows, expanded = false }: { rows: StatementTableRow[]; expanded?: boolean }) {
+function ProfitStatementTable({
+  rows,
+  expanded = false,
+  variant,
+}: {
+  rows: StatementTableRow[];
+  expanded?: boolean;
+  variant: "desktop" | "mobile";
+}) {
   return (
-    <div className={`formal-table-wrap${expanded ? " statement-modal-table-wrap" : ""}`}>
-      <table className="formal-statement-table">
+    <>
+      {variant === "mobile" && <p className="mobile-table-scroll-hint">左右滑动查看完整表格</p>}
+      <div
+        className={`formal-table-wrap${expanded ? " statement-modal-table-wrap" : ""}`}
+        aria-label={variant === "mobile" ? "完整财务报表，可左右滑动" : undefined}
+        role={variant === "mobile" ? "region" : undefined}
+        tabIndex={variant === "mobile" ? 0 : undefined}
+      >
+        <table className="formal-statement-table">
         <thead>
           <tr>
             <th>项目</th>
@@ -1705,8 +2285,9 @@ function ProfitStatementTable({ rows, expanded = false }: { rows: StatementTable
             </tr>
           )}
         </tbody>
-      </table>
-    </div>
+        </table>
+      </div>
+    </>
   );
 }
 
@@ -1714,10 +2295,12 @@ function BalanceStatementTable({
   assetRows,
   liabilityRows,
   expanded = false,
+  variant,
 }: {
   assetRows: StatementTableRow[];
   liabilityRows: StatementTableRow[];
   expanded?: boolean;
+  variant: "desktop" | "mobile";
 }) {
   const rowCount = Math.max(assetRows.length, liabilityRows.length);
   const pairedRows = Array.from({ length: rowCount }, (_, index) => ({
@@ -1726,8 +2309,15 @@ function BalanceStatementTable({
   }));
 
   return (
-    <div className={`formal-table-wrap${expanded ? " statement-modal-table-wrap" : ""}`}>
-      <table className="formal-statement-table formal-balance-table">
+    <>
+      {variant === "mobile" && <p className="mobile-table-scroll-hint">左右滑动查看完整表格</p>}
+      <div
+        className={`formal-table-wrap${expanded ? " statement-modal-table-wrap" : ""}`}
+        aria-label={variant === "mobile" ? "完整财务报表，可左右滑动" : undefined}
+        role={variant === "mobile" ? "region" : undefined}
+        tabIndex={variant === "mobile" ? 0 : undefined}
+      >
+        <table className="formal-statement-table formal-balance-table">
         <thead>
           <tr>
             <th>资产</th>
@@ -1762,8 +2352,9 @@ function BalanceStatementTable({
             </tr>
           )}
         </tbody>
-      </table>
-    </div>
+        </table>
+      </div>
+    </>
   );
 }
 
@@ -1840,13 +2431,81 @@ function chartQuestion(title: string, latest: FinancialPeriodMetric | null | und
   ].join("\n");
 }
 
-type DataCenterTabKey = "reports" | "lens" | "metrics";
+export type DataCenterTabKey = "reports" | "lens" | "metrics";
 
 const dataCenterTabs: Array<{ key: DataCenterTabKey; label: string; helper: string }> = [
   { key: "reports", label: "报表状态", helper: "读取、质量和待处理" },
   { key: "lens", label: "报表透视", helper: "利润表与资产负债表" },
   { key: "metrics", label: "指标证据", helper: "口径、快照和治理链路" },
 ];
+
+export function DataCenterTabs({
+  activeTab,
+  tabBadges,
+  onActiveTabChange,
+  children,
+}: {
+  activeTab: DataCenterTabKey;
+  tabBadges: Record<DataCenterTabKey, string | number>;
+  onActiveTabChange: (tab: DataCenterTabKey) => void;
+  children: ReactNode;
+}) {
+  function handleTabKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, tabKey: DataCenterTabKey) {
+    const currentIndex = dataCenterTabs.findIndex((tab) => tab.key === tabKey);
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % dataCenterTabs.length;
+    if (event.key === "ArrowLeft") nextIndex = (currentIndex - 1 + dataCenterTabs.length) % dataCenterTabs.length;
+    if (event.key === "Home") nextIndex = 0;
+    if (event.key === "End") nextIndex = dataCenterTabs.length - 1;
+    if (nextIndex === null) return;
+
+    event.preventDefault();
+    const nextTab = dataCenterTabs[nextIndex];
+    onActiveTabChange(nextTab.key);
+    event.currentTarget.parentElement
+      ?.querySelector<HTMLButtonElement>(`#data-center-tab-${nextTab.key}`)
+      ?.focus();
+  }
+
+  return (
+    <>
+      <section className="data-center-tabs" aria-label="数据中心模块切换" data-tour="mobile-data-center">
+        <div>
+          <p className="panel-kicker">数据中心</p>
+          <h2>上传、读取、透视和证据都在这里闭环。</h2>
+        </div>
+        <div className="data-center-tab-list" role="tablist" aria-label="数据中心">
+          {dataCenterTabs.map((tab) => (
+            <button
+              aria-controls={activeTab === tab.key ? `data-center-${tab.key}` : undefined}
+              aria-selected={activeTab === tab.key}
+              className={activeTab === tab.key ? "data-center-tab active" : "data-center-tab"}
+              id={`data-center-tab-${tab.key}`}
+              key={tab.key}
+              onKeyDown={(event) => handleTabKeyDown(event, tab.key)}
+              onClick={() => onActiveTabChange(tab.key)}
+              role="tab"
+              tabIndex={activeTab === tab.key ? 0 : -1}
+              type="button"
+            >
+              <span>{tab.label}</span>
+              <small>{tab.helper}</small>
+              <em>{tabBadges[tab.key]}</em>
+            </button>
+          ))}
+        </div>
+      </section>
+      <div
+        className={`data-center-tab-panel${activeTab === "lens" ? " data-center-lens-panel" : ""}`}
+        id={`data-center-${activeTab}`}
+        aria-labelledby={`data-center-tab-${activeTab}`}
+        role="tabpanel"
+      >
+        {children}
+      </div>
+    </>
+  );
+}
 
 function DataCenterView({
   data,
@@ -1856,6 +2515,7 @@ function DataCenterView({
   onFilterChange,
   metricLayer,
   lens,
+  variant = "desktop",
 }: {
   data: ReportScanResponse;
   reports: ReportFile[];
@@ -1864,6 +2524,7 @@ function DataCenterView({
   onFilterChange: (filter: FilterKey) => void;
   metricLayer: MetricLayerResponse | null;
   lens: StatementTableLensResponse | null;
+  variant?: "desktop" | "mobile";
 }) {
   const [activeTab, setActiveTab] = useState<DataCenterTabKey>("reports");
   const tabBadges: Record<DataCenterTabKey, string | number> = {
@@ -1874,55 +2535,31 @@ function DataCenterView({
 
   return (
     <div className="page-stack">
-      <section className="data-center-tabs" aria-label="数据中心模块切换">
-        <div>
-          <p className="panel-kicker">数据中心</p>
-          <h2>上传、读取、透视和证据都在这里闭环。</h2>
-        </div>
-        <div className="data-center-tab-list" role="tablist" aria-label="数据中心">
-          {dataCenterTabs.map((tab) => (
-            <button
-              aria-controls={`data-center-${tab.key}`}
-              aria-selected={activeTab === tab.key}
-              className={activeTab === tab.key ? "data-center-tab active" : "data-center-tab"}
-              key={tab.key}
-              onClick={() => setActiveTab(tab.key)}
-              role="tab"
-              type="button"
-            >
-              <span>{tab.label}</span>
-              <small>{tab.helper}</small>
-              <em>{tabBadges[tab.key]}</em>
-            </button>
-          ))}
-        </div>
-      </section>
+      <DataCenterTabs activeTab={activeTab} tabBadges={tabBadges} onActiveTabChange={setActiveTab}>
+        {activeTab === "reports" && (
+          <>
+            <ReportWorkspace
+              data={data}
+              reports={reports}
+              filter={filter}
+              filterCounts={filterCounts}
+              onFilterChange={onFilterChange}
+            />
+            <QualityPanel data={data} />
+          </>
+        )}
 
-      {activeTab === "reports" && (
-        <div className="data-center-tab-panel" id="data-center-reports" role="tabpanel">
-          <ReportWorkspace
-            data={data}
-            reports={reports}
-            filter={filter}
-            filterCounts={filterCounts}
-            onFilterChange={onFilterChange}
-          />
-          <QualityPanel data={data} />
-        </div>
-      )}
+        {activeTab === "lens" && (
+          <StatementTableLensView lens={lens} variant={variant} />
+        )}
 
-      {activeTab === "lens" && (
-        <div className="data-center-tab-panel data-center-lens-panel" id="data-center-lens" role="tabpanel">
-          <StatementTableLensView lens={lens} />
-        </div>
-      )}
-
-      {activeTab === "metrics" && (
-        <div className="data-center-tab-panel" id="data-center-metrics" role="tabpanel">
-          <MetricLayerPanel metricLayer={metricLayer} />
-          <DataGovernancePanel data={data} metricLayer={metricLayer} />
-        </div>
-      )}
+        {activeTab === "metrics" && (
+          <>
+            <MetricLayerPanel metricLayer={metricLayer} />
+            <DataGovernancePanel data={data} metricLayer={metricLayer} />
+          </>
+        )}
+      </DataCenterTabs>
     </div>
   );
 }
@@ -2152,31 +2789,37 @@ function AiDiagnosisView({
   overview,
   session,
   onSessionChange,
+  onStreamAbortReady,
 }: {
   data: ReportScanResponse;
   overview: DashboardOverviewResponse | null;
   session: AiChatSessionState;
   onSessionChange: Dispatch<SetStateAction<AiChatSessionState>>;
+  onStreamAbortReady: (handler: (() => void) | null) => void;
 }) {
   return (
-    <AiChatWorkspace data={data} overview={overview} variant="page" session={session} onSessionChange={onSessionChange} />
+    <AiChatWorkspace data={data} overview={overview} variant="page" session={session} onSessionChange={onSessionChange} onStreamAbortReady={onStreamAbortReady} />
   );
 }
 
-function AiChatWorkspace({
+export function AiChatWorkspace({
   data,
   overview,
   variant = "page",
   onClose,
   session,
   onSessionChange,
+  onNavigateDataCenter,
+  onStreamAbortReady,
 }: {
   data: ReportScanResponse | null;
   overview: DashboardOverviewResponse | null;
-  variant?: "page" | "drawer";
+  variant?: "page" | "drawer" | "mobile";
   onClose?: () => void;
   session?: AiChatSessionState;
   onSessionChange?: Dispatch<SetStateAction<AiChatSessionState>>;
+  onNavigateDataCenter?: () => void;
+  onStreamAbortReady?: (handler: (() => void) | null) => void;
 }) {
   const [localSession, setLocalSession] = useState<AiChatSessionState>({ activeConversationId: "", conversations: [] });
   const activeSession = session ?? localSession;
@@ -2187,15 +2830,12 @@ function AiChatWorkspace({
     null;
   const messages = activeConversation?.messages ?? [];
   const input = activeConversation?.input ?? "";
-  const setMessages = (next: SetStateAction<UiChatMessage[]>) => {
+  const updateConversationMessages = (conversationId: string, next: SetStateAction<UiChatMessage[]>) => {
     updateSession((current) => {
-      const activeId = current.activeConversationId || current.conversations[0]?.id;
-      if (!activeId) return current;
       return {
         ...current,
-        activeConversationId: activeId,
         conversations: current.conversations.map((conversation) => {
-          if (conversation.id !== activeId) return conversation;
+          if (conversation.id !== conversationId) return conversation;
           const nextMessages = typeof next === "function" ? next(conversation.messages) : next;
           return {
             ...conversation,
@@ -2206,6 +2846,10 @@ function AiChatWorkspace({
         }),
       };
     });
+  };
+  const setMessages = (next: SetStateAction<UiChatMessage[]>) => {
+    const activeId = activeSession.activeConversationId || activeSession.conversations[0]?.id;
+    if (activeId) updateConversationMessages(activeId, next);
   };
   const setInput = (next: SetStateAction<string>) => {
     updateSession((current) => {
@@ -2245,24 +2889,73 @@ function AiChatWorkspace({
   const [editingDraft, setEditingDraft] = useState("");
   const [isContextCollapsed, setIsContextCollapsed] = useState(false);
   const [isHistoryCollapsed, setIsHistoryCollapsed] = useState(false);
+  const isMobile = variant === "mobile";
+  const [mobileLayer, setMobileLayer] = useState<MobileLayer>("none");
+  const dismissMobileLayer = useMobileSheetHistory(
+    mobileLayer !== "none",
+    () => setMobileLayer("none"),
+  );
+  const [showMobileContextToast, setShowMobileContextToast] = useState(false);
   const [isAiConfigOpen, setIsAiConfigOpen] = useState(false);
   const aiRuntime = useAiRuntimeConfig();
   const pendingQuestionRef = useRef<string | null>(null);
-  const messageEndRef = useRef<HTMLDivElement | null>(null);
+  const messageListRef = useRef<HTMLDivElement | null>(null);
+  const stickyBottomRef = useRef(true);
+  const userScrollIntentRef = useRef(false);
+  const programmaticFollowRef = useRef(false);
+  const programmaticFollowTimerRef = useRef<number | null>(null);
+  const composerRef = useRef<HTMLDivElement | null>(null);
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const requestSeqRef = useRef(0);
-  const streamAbortRef = useRef<AbortController | null>(null);
+  const activeStreamRef = useRef<{
+    requestId: number;
+    conversationId: string;
+    assistantId: string;
+    controller: AbortController;
+  } | null>(null);
   const [streamTick, setStreamTick] = useState(0);
+  const [showNewResponse, setShowNewResponse] = useState(false);
   const latest = overview?.latest_metric;
+  const aiContext = buildAiContextViewState(overview);
+  const contextMetrics = aiContext.metrics;
   const latestDiagnosis = [...messages].reverse().find((message) => message.diagnosis)?.diagnosis ?? null;
   const issueTotal = data ? Object.values(data.summary.issue_counts).reduce((total, count) => total + count, 0) : 0;
-  const canAskAi = Boolean(overview?.latest_period);
+  const canAskAi = aiContext.isAvailable;
   const historyItems = activeSession.conversations.map((conversation) => ({
     conversation,
     title: buildConversationTitle(conversation.messages, overview),
     preview: buildConversationPreview(conversation.messages, overview),
     meta: buildConversationMeta(conversation),
   }));
+
+  function guardCanAskAi() {
+    if (canAskAi) return true;
+    setError("暂无可用经营上下文。请先到数据中心核对最新期间和指标，再发起 AI 诊断。");
+    return false;
+  }
+
+  function abortActiveStream() {
+    const active = activeStreamRef.current;
+    if (!active) return;
+    activeStreamRef.current = null;
+    requestSeqRef.current += 1;
+    active.controller.abort();
+    updateConversationMessages(active.conversationId, (current) => current
+      .map((message) => message.id === active.assistantId ? { ...message, streaming: false } : message)
+      .filter((message) => message.id !== active.assistantId || Boolean(message.content.trim())));
+    setIsThinking(false);
+  }
+
+  const abortActiveStreamRef = useRef(abortActiveStream);
+  abortActiveStreamRef.current = abortActiveStream;
+  useEffect(() => {
+    const abort = () => abortActiveStreamRef.current();
+    onStreamAbortReady?.(abort);
+    return () => {
+      abort();
+      onStreamAbortReady?.(null);
+    };
+  }, [onStreamAbortReady]);
 
   useEffect(() => {
     if (activeSession.conversations.length) return;
@@ -2289,9 +2982,39 @@ function AiChatWorkspace({
   useEffect(() => {
     if (variant !== "page") return;
     setIsContextCollapsed(false);
-    const timer = window.setTimeout(() => setIsContextCollapsed(true), 3000);
-    return () => window.clearTimeout(timer);
   }, [variant, overview?.latest_period]);
+
+  useEffect(() => {
+    if (variant !== "page" || isContextCollapsed) return;
+    return scheduleAutoDismiss(() => setIsContextCollapsed(true));
+  }, [variant, overview?.latest_period, isContextCollapsed]);
+
+  useEffect(() => {
+    if (variant !== "page" || isContextCollapsed) return;
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setIsContextCollapsed(true);
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [variant, isContextCollapsed]);
+
+  useEffect(() => {
+    if (!isMobile) return;
+    setShowMobileContextToast(true);
+    return scheduleAutoDismiss(() => setShowMobileContextToast(false), 2000);
+  }, [isMobile, overview?.latest_period]);
+
+  useEffect(() => {
+    if (!isMobile || !window.visualViewport) return;
+    const viewport = window.visualViewport;
+    const update = () => document.documentElement.style.setProperty("--mobile-visual-height", `${Math.round(viewport.height)}px`);
+    update();
+    viewport.addEventListener("resize", update);
+    return () => {
+      viewport.removeEventListener("resize", update);
+      document.documentElement.style.removeProperty("--mobile-visual-height");
+    };
+  }, [isMobile]);
 
   // First visit to any AI surface without a key: ask once, and let the user opt into local rules.
   useEffect(() => {
@@ -2299,37 +3022,225 @@ function AiChatWorkspace({
     setIsAiConfigOpen(true);
   }, []);
 
+  const scrollToLatest = useCallback((smooth: boolean) => {
+    const scroller = messageListRef.current;
+    if (!scroller) return;
+    programmaticFollowRef.current = true;
+    if (programmaticFollowTimerRef.current !== null) window.clearTimeout(programmaticFollowTimerRef.current);
+    programmaticFollowTimerRef.current = window.setTimeout(() => {
+      programmaticFollowRef.current = false;
+      programmaticFollowTimerRef.current = null;
+    }, smooth ? 750 : 150);
+    const reducedMotion = typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const behavior: ScrollBehavior = smooth && !reducedMotion ? "smooth" : "auto";
+    if (typeof scroller.scrollTo === "function") {
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior });
+    } else {
+      scroller.scrollTop = scroller.scrollHeight;
+    }
+  }, []);
+
+  const followLatest = useCallback((smooth = true) => {
+    userScrollIntentRef.current = false;
+    stickyBottomRef.current = true;
+    setShowNewResponse(false);
+    scrollToLatest(smooth);
+  }, [scrollToLatest]);
+
   useEffect(() => {
-    messageEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length, isThinking, error, streamTick]);
+    const scroller = messageListRef.current;
+    if (!scroller) return;
+    const chatMain = scroller.parentElement;
+    let keyboardNavigationIntent = false;
+    let keyboardIntentTimer: number | null = null;
+    let focusCheckFrame: number | null = null;
+    let directManipulationPending = false;
+    let directManipulationActivated = false;
+    const stopProgrammaticFollow = () => {
+      programmaticFollowRef.current = false;
+      if (programmaticFollowTimerRef.current !== null) window.clearTimeout(programmaticFollowTimerRef.current);
+      programmaticFollowTimerRef.current = null;
+    };
+    const cancelProgrammaticFollow = () => {
+      const wasFollowing = programmaticFollowRef.current;
+      const currentTop = scroller.scrollTop;
+      stopProgrammaticFollow();
+      if (!wasFollowing) return;
+      if (typeof scroller.scrollTo === "function") {
+        scroller.scrollTo({ top: currentTop, behavior: "auto" });
+      } else {
+        scroller.scrollTop = currentTop;
+      }
+    };
+    const syncStickyFromScroller = () => {
+      if (!userScrollIntentRef.current) return;
+      const nearBottom = isAiScrollerNearBottom(scroller);
+      stickyBottomRef.current = nearBottom;
+      if (nearBottom) {
+        userScrollIntentRef.current = false;
+        setShowNewResponse(false);
+      }
+    };
+    const handleScroll = () => {
+      if (directManipulationActivated) {
+        userScrollIntentRef.current = true;
+      }
+      if (!userScrollIntentRef.current) return;
+      const nearBottom = isAiScrollerNearBottom(scroller);
+      stickyBottomRef.current = nearBottom;
+      if (nearBottom && !directManipulationActivated) {
+        userScrollIntentRef.current = false;
+        setShowNewResponse(false);
+      }
+    };
+    const beginUserScrollIntent = () => {
+      userScrollIntentRef.current = true;
+      cancelProgrammaticFollow();
+    };
+    const handleWheelIntent = () => beginUserScrollIntent();
+    const handleDirectManipulationStart = () => {
+      if (directManipulationPending) return;
+      directManipulationPending = true;
+      directManipulationActivated = false;
+    };
+    const handleDirectManipulationMove = () => {
+      if (!directManipulationPending || directManipulationActivated) return;
+      directManipulationActivated = true;
+      cancelProgrammaticFollow();
+    };
+    const handleDirectManipulationEnd = () => {
+      directManipulationPending = false;
+      directManipulationActivated = false;
+      if (userScrollIntentRef.current && isAiScrollerNearBottom(scroller)) {
+        userScrollIntentRef.current = false;
+        stickyBottomRef.current = true;
+        setShowNewResponse(false);
+      }
+    };
+    const handlePointerCancel = (event: PointerEvent) => {
+      if (event.pointerType === "touch") {
+        directManipulationPending = false;
+        return;
+      }
+      handleDirectManipulationEnd();
+    };
+    const handleKeyboardNavigation = (event: KeyboardEvent) => {
+      if (!["Tab", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)) return;
+      const targetIsInMessageList = event.target instanceof Node && scroller.contains(event.target);
+      if (!targetIsInMessageList && event.key !== "Tab") return;
+      keyboardNavigationIntent = true;
+      if (targetIsInMessageList) beginUserScrollIntent();
+      if (keyboardIntentTimer !== null) window.clearTimeout(keyboardIntentTimer);
+      keyboardIntentTimer = window.setTimeout(() => {
+        keyboardNavigationIntent = false;
+        keyboardIntentTimer = null;
+      }, 250);
+      if (targetIsInMessageList) {
+        if (focusCheckFrame !== null) window.cancelAnimationFrame(focusCheckFrame);
+        focusCheckFrame = window.requestAnimationFrame(() => {
+          focusCheckFrame = null;
+          syncStickyFromScroller();
+        });
+      }
+    };
+    const handleFocusIn = (event: FocusEvent) => {
+      if (!keyboardNavigationIntent || !(event.target instanceof Node) || !scroller.contains(event.target)) return;
+      beginUserScrollIntent();
+      if (focusCheckFrame !== null) window.cancelAnimationFrame(focusCheckFrame);
+      focusCheckFrame = window.requestAnimationFrame(() => {
+        focusCheckFrame = null;
+        syncStickyFromScroller();
+        keyboardNavigationIntent = false;
+      });
+    };
+    scroller.addEventListener("scroll", handleScroll, { passive: true });
+    scroller.addEventListener("wheel", handleWheelIntent, { passive: true });
+    scroller.addEventListener("touchstart", handleDirectManipulationStart, { passive: true });
+    scroller.addEventListener("touchmove", handleDirectManipulationMove, { passive: true });
+    scroller.addEventListener("touchend", handleDirectManipulationEnd, { passive: true });
+    scroller.addEventListener("touchcancel", handleDirectManipulationEnd, { passive: true });
+    scroller.addEventListener("pointerdown", handleDirectManipulationStart, { passive: true });
+    scroller.addEventListener("pointermove", handleDirectManipulationMove, { passive: true });
+    scroller.addEventListener("pointerup", handleDirectManipulationEnd, { passive: true });
+    scroller.addEventListener("pointercancel", handlePointerCancel, { passive: true });
+    scroller.addEventListener("focusin", handleFocusIn);
+    chatMain?.addEventListener("keydown", handleKeyboardNavigation);
+    return () => {
+      scroller.removeEventListener("scroll", handleScroll);
+      scroller.removeEventListener("wheel", handleWheelIntent);
+      scroller.removeEventListener("touchstart", handleDirectManipulationStart);
+      scroller.removeEventListener("touchmove", handleDirectManipulationMove);
+      scroller.removeEventListener("touchend", handleDirectManipulationEnd);
+      scroller.removeEventListener("touchcancel", handleDirectManipulationEnd);
+      scroller.removeEventListener("pointerdown", handleDirectManipulationStart);
+      scroller.removeEventListener("pointermove", handleDirectManipulationMove);
+      scroller.removeEventListener("pointerup", handleDirectManipulationEnd);
+      scroller.removeEventListener("pointercancel", handlePointerCancel);
+      scroller.removeEventListener("focusin", handleFocusIn);
+      chatMain?.removeEventListener("keydown", handleKeyboardNavigation);
+      if (keyboardIntentTimer !== null) window.clearTimeout(keyboardIntentTimer);
+      if (focusCheckFrame !== null) window.cancelAnimationFrame(focusCheckFrame);
+      userScrollIntentRef.current = false;
+      stopProgrammaticFollow();
+    };
+  }, [activeConversation?.id]);
+
+  useEffect(() => {
+    followLatest(false);
+  }, [activeConversation?.id, followLatest]);
+
+  useEffect(() => {
+    if (stickyBottomRef.current) {
+      scrollToLatest(true);
+    } else {
+      setShowNewResponse(true);
+    }
+  }, [messages.length, isThinking, error, streamTick, scrollToLatest]);
 
   useEffect(() => {
     const textarea = composerTextareaRef.current;
     if (!textarea) return;
     textarea.style.height = "auto";
-    const minHeight = variant === "drawer" ? 84 : 96;
-    const maxHeight = variant === "drawer" ? 172 : 220;
-    const nextHeight = Math.min(Math.max(textarea.scrollHeight, minHeight), maxHeight);
+    const minHeight = isMobile ? 64 : variant === "drawer" ? 84 : 96;
+    const maxHeight = isMobile ? 132 : variant === "drawer" ? 172 : 220;
+    const contentHeight = isMobile && !input ? minHeight : textarea.scrollHeight;
+    const nextHeight = Math.min(Math.max(contentHeight, minHeight), maxHeight);
     textarea.style.height = `${nextHeight}px`;
   }, [input, variant]);
 
-  async function requestDiagnosis(question: string, baseMessages: UiChatMessage[]) {
+  useEffect(() => {
+    const composer = composerRef.current;
+    const chatMain = composer?.parentElement;
+    if (!composer || !chatMain) return;
+    const updateComposerHeight = () => {
+      chatMain.style.setProperty("--ai-composer-height", `${Math.ceil(composer.getBoundingClientRect().height)}px`);
+      if (stickyBottomRef.current) scrollToLatest(false);
+    };
+    updateComposerHeight();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateComposerHeight);
+    observer.observe(composer);
+    return () => observer.disconnect();
+  }, [variant, scrollToLatest]);
+
+  async function requestDiagnosis(question: string, baseMessages: UiChatMessage[], conversationId: string) {
     const trimmedQuestion = question.trim();
     if (!trimmedQuestion) {
       setError("请先输入问题，系统不会在你没问时自动生成回答。");
       return;
     }
-    if (!overview?.latest_period) return;
+    if (!guardCanAskAi() || !overview?.latest_period) return;
     const requestId = requestSeqRef.current + 1;
     const assistantId = makeMessageId("assistant");
     const controller = new AbortController();
     const startedAt = performance.now();
     requestSeqRef.current = requestId;
-    streamAbortRef.current?.abort();
-    streamAbortRef.current = controller;
+    abortActiveStream();
+    activeStreamRef.current = { requestId, conversationId, assistantId, controller };
     setIsThinking(true);
     setError(null);
-    setMessages((current) => [
+    updateConversationMessages(conversationId, (current) => [
       ...current,
       {
         id: assistantId,
@@ -2345,9 +3256,10 @@ function AiChatWorkspace({
         overview.latest_period,
         toApiMessages(baseMessages),
         (event) => {
-          if (requestSeqRef.current !== requestId) return;
+          const active = activeStreamRef.current;
+          if (!active || active.requestId !== requestId || active.conversationId !== conversationId || active.controller !== controller) return;
           if (event.type === "status") {
-            setMessages((current) =>
+            updateConversationMessages(conversationId, (current) =>
               current.map((message) =>
                 message.id === assistantId
                   ? { ...message, process: [...(message.process ?? []), event.label].slice(-5) }
@@ -2357,7 +3269,7 @@ function AiChatWorkspace({
             return;
           }
           if (event.type === "delta") {
-            setMessages((current) =>
+            updateConversationMessages(conversationId, (current) =>
               current.map((message) =>
                 message.id === assistantId
                   ? { ...message, content: `${message.content}${event.text}`, streaming: true }
@@ -2369,7 +3281,7 @@ function AiChatWorkspace({
           }
           if (event.type === "final") {
             const diagnosis = event.diagnosis;
-            setMessages((current) =>
+            updateConversationMessages(conversationId, (current) =>
               current.map((message) =>
                 message.id === assistantId
                   ? {
@@ -2393,18 +3305,20 @@ function AiChatWorkspace({
         controller.signal,
       );
     } catch (err) {
-      if (requestSeqRef.current !== requestId) return;
+      const active = activeStreamRef.current;
+      if (!active || active.requestId !== requestId || active.conversationId !== conversationId || active.controller !== controller) return;
       if (err instanceof DOMException && err.name === "AbortError") return;
-      setMessages((current) => current.filter((message) => message.id !== assistantId || message.content.trim()));
-      setMessages((current) =>
+      updateConversationMessages(conversationId, (current) => current.filter((message) => message.id !== assistantId || message.content.trim()));
+      updateConversationMessages(conversationId, (current) =>
         current.map((message) => (message.id === assistantId ? { ...message, streaming: false } : message)),
       );
       setError(err instanceof Error ? err.message : "AI 诊断接口暂不可用。");
     } finally {
-      if (requestSeqRef.current === requestId) {
+      const active = activeStreamRef.current;
+      if (active?.requestId === requestId && active.conversationId === conversationId && active.controller === controller) {
+        activeStreamRef.current = null;
         setIsThinking(false);
-        streamAbortRef.current = null;
-        setMessages((current) =>
+        updateConversationMessages(conversationId, (current) =>
           current.map((message) => (message.id === assistantId ? { ...message, streaming: false } : message)),
         );
       }
@@ -2414,16 +3328,20 @@ function AiChatWorkspace({
   function sendQuestion(question: string) {
     const trimmed = question.trim();
     if (!trimmed || isThinking) return;
+    if (!guardCanAskAi()) return;
+    const conversationId = activeConversation?.id;
+    if (!conversationId) return;
     if (!aiRuntime && !hasAcceptedLocalRules()) {
       pendingQuestionRef.current = trimmed;
       setIsAiConfigOpen(true);
       return;
     }
+    followLatest();
     const userMessage: UiChatMessage = { id: makeMessageId("user"), role: "user", content: trimmed };
     const nextMessages = [...messages, userMessage];
     setMessages(nextMessages);
     setInput("");
-    void requestDiagnosis(trimmed, nextMessages);
+    void requestDiagnosis(trimmed, nextMessages, conversationId);
   }
 
   /** Resume whatever the user was doing when the first-run gate interrupted them. */
@@ -2431,14 +3349,21 @@ function AiChatWorkspace({
     const pending = pendingQuestionRef.current;
     pendingQuestionRef.current = null;
     if (!pending) return;
+    if (!guardCanAskAi()) return;
+    const conversationId = activeConversation?.id;
+    if (!conversationId) return;
+    followLatest();
     const userMessage: UiChatMessage = { id: makeMessageId("user"), role: "user", content: pending };
     const nextMessages = [...messages, userMessage];
     setMessages(nextMessages);
     setInput("");
-    void requestDiagnosis(pending, nextMessages);
+    void requestDiagnosis(pending, nextMessages, conversationId);
   }
 
   function regenerate() {
+    if (!guardCanAskAi()) return;
+    const conversationId = activeConversation?.id;
+    if (!conversationId) return;
     const lastUser = [...messages].reverse().find((message) => message.role === "user");
     if (!lastUser?.content.trim()) {
       setError("请先输入问题，再重新生成回答。");
@@ -2447,15 +3372,11 @@ function AiChatWorkspace({
     const lastDiagnosisId = latestDiagnosisMessageId(messages);
     const baseMessages = lastUser && lastDiagnosisId ? messages.filter((message) => message.id !== lastDiagnosisId) : messages;
     setMessages(baseMessages);
-    void requestDiagnosis(lastUser.content, baseMessages);
+    void requestDiagnosis(lastUser.content, baseMessages, conversationId);
   }
 
   function stopGenerating() {
-    requestSeqRef.current += 1;
-    streamAbortRef.current?.abort();
-    streamAbortRef.current = null;
-    setIsThinking(false);
-    setMessages((current) => current.map((message) => (message.streaming ? { ...message, streaming: false } : message)));
+    abortActiveStream();
     setMessages((current) => [
       ...current,
       {
@@ -2466,23 +3387,6 @@ function AiChatWorkspace({
     ]);
   }
 
-  function useCapability(label: string) {
-    if (isThinking) return;
-    if (label === "消息总结") {
-      sendQuestion("请把当前对话整理成经营会可用的 3 条结论和 3 条动作。");
-      return;
-    }
-    if (label === "会话灵感") {
-      setInput("请基于当前经营数据，给我 5 个值得追问的管理问题。");
-      return;
-    }
-    if (label === "全部知识") {
-      setInput("请结合统一指标层、风险信号、数据质量和最近对话，回答：");
-      return;
-    }
-    setInput("请持续跟进本月经营风险，按优先级列出今天要看的事项。");
-  }
-
   function attachContextToken() {
     setInput((current) => {
       const prefix = current.trim() ? `${current.trim()} ` : "";
@@ -2491,6 +3395,7 @@ function AiChatWorkspace({
   }
 
   function noteVoicePending() {
+    if (!guardCanAskAi()) return;
     setMessages((current) => [
       ...current,
       {
@@ -2502,7 +3407,8 @@ function AiChatWorkspace({
   }
 
   function resetChat() {
-    requestSeqRef.current += 1;
+    abortActiveStream();
+    followLatest(false);
     const conversation = createAiConversation(overview, data);
     updateSession((current) => ({
       activeConversationId: conversation.id,
@@ -2526,6 +3432,9 @@ function AiChatWorkspace({
   function saveEditedMessage(messageId: string, content: string) {
     const trimmed = content.trim();
     if (!trimmed || isThinking) return;
+    if (!guardCanAskAi()) return;
+    const conversationId = activeConversation?.id;
+    if (!conversationId) return;
     const messageIndex = messages.findIndex((message) => message.id === messageId);
     if (messageIndex < 0) return;
     const editedMessage: UiChatMessage = { ...messages[messageIndex], content: trimmed };
@@ -2533,11 +3442,14 @@ function AiChatWorkspace({
     setMessages(baseMessages);
     setEditingMessageId(null);
     setEditingDraft("");
-    void requestDiagnosis(trimmed, baseMessages);
+    void requestDiagnosis(trimmed, baseMessages, conversationId);
   }
 
   function retryAssistantMessage(messageId: string) {
     if (isThinking) return;
+    if (!guardCanAskAi()) return;
+    const conversationId = activeConversation?.id;
+    if (!conversationId) return;
     const messageIndex = messages.findIndex((message) => message.id === messageId);
     if (messageIndex < 0) return;
     const baseMessages = messages.slice(0, messageIndex);
@@ -2547,7 +3459,7 @@ function AiChatWorkspace({
       setError("请先输入问题，再重试回答。");
       return;
     }
-    void requestDiagnosis(lastUser.content, baseMessages);
+    void requestDiagnosis(lastUser.content, baseMessages, conversationId);
   }
 
   function deleteMessage(messageId: string) {
@@ -2557,7 +3469,8 @@ function AiChatWorkspace({
 
   function switchConversation(conversationId: string) {
     if (conversationId === activeSession.activeConversationId) return;
-    requestSeqRef.current += 1;
+    abortActiveStream();
+    followLatest(false);
     setIsThinking(false);
     setError(null);
     setEditingMessageId(null);
@@ -2568,7 +3481,7 @@ function AiChatWorkspace({
   const shellClass = [
     "ai-chat-shell",
     variant === "drawer" ? "compact" : "",
-    variant === "page" && isContextCollapsed ? "context-minimized" : "",
+    isMobile ? "mobile" : "",
     variant === "page" && isHistoryCollapsed ? "history-collapsed" : "",
   ].filter(Boolean).join(" ");
   return (
@@ -2613,6 +3526,15 @@ function AiChatWorkspace({
         </aside>
       )}
       <div className="ai-chat-main">
+        {isMobile && showMobileContextToast && (
+          <div className="mobile-context-toast" role="status">
+            <PanelTopOpen size={18} />
+            <span>
+              <b>{aiContext.isAvailable ? "已接入本月经营上下文" : "暂无可用经营上下文"}</b>
+              <small>{aiContext.isAvailable ? `${aiContext.period} · ${data?.summary.discovered_files ?? 0} 个报表` : "前往数据中心核对报表与指标"}</small>
+            </span>
+          </div>
+        )}
         {variant === "drawer" && (
           <div className="ai-drawer-merged-head">
             <div>
@@ -2648,7 +3570,48 @@ function AiChatWorkspace({
           />
         )}
 
-        <div className="chat-context-strip">
+        {isMobile && (
+          <header className="mobile-ai-toolbar">
+            <div className="mobile-ai-title">
+              <p className="panel-kicker">AI {AI_ASSISTANT_NAME}</p>
+              <h3>经营问答</h3>
+              <div className="mobile-ai-model">
+                <KeyRound size={13} />
+                <span>{overview?.latest_period ?? "待确认"}</span>
+                <span>{describeDiagnosisModel(latestDiagnosis, aiRuntime)}</span>
+              </div>
+            </div>
+            <div className="mobile-ai-actions">
+              <button
+                type="button"
+                onClick={() => setMobileLayer((current) => openMobileLayer(current, "history"))}
+                aria-label="打开历史问答"
+                aria-pressed={mobileLayer === "history"}
+              >
+                <History size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileLayer((current) => openMobileLayer(current, "context"))}
+                aria-label="打开经营上下文"
+                aria-pressed={mobileLayer === "context"}
+              >
+                <PanelTopOpen size={18} />
+              </button>
+              {isThinking ? (
+                <button type="button" onClick={stopGenerating} aria-label="停止生成">
+                  <StopCircle size={18} />
+                </button>
+              ) : (
+                <button type="button" onClick={resetChat} aria-label="新建对话">
+                  <Plus size={18} />
+                </button>
+              )}
+            </div>
+          </header>
+        )}
+
+        {!isMobile && <div className="chat-context-strip">
           <span>月份 {overview?.latest_period ?? "待确认"}</span>
           <span>模型 {aiRuntime ? aiRuntime.model : "本地规则"}</span>
           <span>协议 {aiRuntime ? aiRuntime.wire_api : "内置"}</span>
@@ -2660,9 +3623,56 @@ function AiChatWorkspace({
               <strong>{overview?.latest_period ?? "待确认"}</strong>
             </button>
           )}
-        </div>
+        </div>}
 
-        <div className="ai-message-list" aria-live="polite">
+        {variant === "page" && !isContextCollapsed && (
+          <aside className="ai-context-panel ai-context-overlay" aria-label="本轮对话上下文">
+            <div className="context-panel-head">
+              <div>
+                <p className="panel-kicker">上下文</p>
+                <h3>本轮对话读取的经营事实</h3>
+              </div>
+              <button type="button" onClick={() => setIsContextCollapsed(true)}>
+                关闭
+              </button>
+            </div>
+            {aiContext.isAvailable ? (
+              <>
+                <div className="context-metric-grid">
+                  {contextMetrics.map((item) => <MetricBadge key={item.key} label={item.label} value={item.display} />)}
+                </div>
+                <div className="context-section">
+                  <strong>证据</strong>
+                  {(latestDiagnosis?.evidence ?? []).length ? (
+                    latestDiagnosis?.evidence.map((item) => (
+                      <span key={`${item.label}-${item.source}`}>{item.label} {item.value}｜{item.source}</span>
+                    ))
+                  ) : (
+                    <span>生成诊断后展示引用指标。</span>
+                  )}
+                </div>
+                <div className="context-section">
+                  <strong>缺口</strong>
+                  {!latestDiagnosis ? (
+                    <span>尚未生成诊断，数据缺口待确认。</span>
+                  ) : latestDiagnosis.gaps.length ? (
+                    latestDiagnosis.gaps.map((gap) => <span key={gap}>{gap}</span>)
+                  ) : (
+                    <span>本轮诊断未发现关键数据缺口。</span>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="mobile-context-empty">
+                <strong>暂无可用经营上下文</strong>
+                <p>请先到数据中心核对报表与指标状态。</p>
+                {onNavigateDataCenter && <button type="button" className="secondary-button" onClick={onNavigateDataCenter}>前往数据中心</button>}
+              </div>
+            )}
+          </aside>
+        )}
+
+        <div ref={messageListRef} className="ai-message-list" aria-live="polite">
           {messages.map((message) => (
             <ChatMessageView
               message={message}
@@ -2699,47 +3709,67 @@ function AiChatWorkspace({
             </div>
           )}
           {error && <div className="chat-error">AI 诊断接口暂不可用：{error}</div>}
-          <div ref={messageEndRef} />
-        </div>
-
-        <div className="quick-prompts" aria-label="AI 快捷问题">
-          {aiQuickPrompts.map((prompt) => (
-            <button key={prompt} onClick={() => sendQuestion(prompt)} disabled={isThinking || !canAskAi}>
-              <Sparkles size={14} />
-              <span>{prompt}</span>
-            </button>
-          ))}
-        </div>
-
-        <div className="chat-composer">
-          <div className="composer-tools" aria-label="AI 能力入口">
-            {aiCapabilityChips.map((chip) => {
-              const Icon = chip.icon;
-              return (
-                <button type="button" key={chip.label} onClick={() => useCapability(chip.label)} disabled={isThinking}>
-                  <Icon size={15} />
-                  <span>{chip.label}</span>
+          {isMobile && (
+            <div className="quick-prompts" aria-label="AI 快捷问题">
+              {aiQuickPrompts.map((prompt) => (
+                <button key={prompt} onClick={() => sendQuestion(prompt)} disabled={isThinking || !canAskAi}>
+                  <Sparkles size={14} />
+                  <span>{prompt}</span>
                 </button>
-              );
-            })}
+              ))}
+            </div>
+          )}
+        </div>
+
+        {showNewResponse && (
+          <div className="ai-new-response" role="status" aria-live="polite">
+            <button type="button" onClick={() => followLatest()} aria-label="有新回复，回到最新消息">
+              <span>有新回复</span>
+              <strong>回到最新</strong>
+              <ChevronDown size={15} aria-hidden="true" />
+            </button>
           </div>
+        )}
+
+        {!isMobile && (
+          <div className="quick-prompts" aria-label="AI 快捷问题">
+            {aiQuickPrompts.map((prompt) => (
+              <button key={prompt} onClick={() => sendQuestion(prompt)} disabled={isThinking || !canAskAi}>
+                <Sparkles size={14} />
+                <span>{prompt}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {!canAskAi && (
+          <div className="ai-context-unavailable" id="ai-context-unavailable" role="status" aria-live="polite">
+            <span>暂无可用经营上下文。请先核对最新期间和指标，再发起 AI 诊断。</span>
+            {onNavigateDataCenter && (
+              <button type="button" className="secondary-button" onClick={onNavigateDataCenter}>前往数据中心</button>
+            )}
+          </div>
+        )}
+
+        <div className="chat-composer" ref={composerRef}>
           <textarea
             ref={composerTextareaRef}
             value={input}
             placeholder="发消息或输入 @ 关联上下文，例如：本月最该先处理哪个风险？"
             rows={1}
+            aria-describedby={!canAskAi ? "ai-context-unavailable" : undefined}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
                 event.preventDefault();
                 sendQuestion(input);
               }
             }}
           />
-          <button className="attach-button" title="关联更多上下文" type="button" onClick={attachContextToken} disabled={isThinking}>
+          <button className="attach-button" title="关联更多上下文" type="button" onClick={attachContextToken} disabled={isThinking || !canAskAi}>
             <Plus size={22} />
           </button>
-          <button className="voice-button" title="语音输入状态" type="button" onClick={noteVoicePending} disabled={isThinking}>
+          <button className="voice-button" title="语音输入状态" type="button" onClick={noteVoicePending} disabled={isThinking || !canAskAi}>
             <Mic size={18} />
           </button>
           <button className="send-button" onClick={() => sendQuestion(input)} disabled={!input.trim() || isThinking || !canAskAi} title="发送" type="button">
@@ -2752,39 +3782,87 @@ function AiChatWorkspace({
         </div>
       </div>
 
-      {variant === "page" && !isContextCollapsed && (
-        <aside className="ai-context-panel">
-          <div className="context-panel-head">
-            <div>
-              <p className="panel-kicker">上下文</p>
-              <h3>本轮对话读取的经营事实</h3>
-            </div>
-            <button type="button" onClick={() => setIsContextCollapsed((current) => !current)}>
-              折叠
+      {isMobile && (
+        <>
+          <MobileBottomSheet
+            open={mobileLayer === "history"}
+            title="历史问答"
+            onClose={dismissMobileLayer}
+            className="mobile-ai-sheet"
+          >
+            <button
+              className="mobile-ai-new-chat"
+              type="button"
+              onClick={() => {
+                resetChat();
+                dismissMobileLayer();
+              }}
+            >
+              <Plus size={17} />
+              <span>新对话</span>
             </button>
-          </div>
-          <div className="context-metric-grid">
-            <MetricBadge label="营收" value={formatMoney(latest?.revenue)} />
-            <MetricBadge label="利润" value={formatMoney(latest?.profit_total)} />
-            <MetricBadge label="现金" value={formatMoney(latest?.cash)} />
-            <MetricBadge label="负债率" value={formatPercent(latest?.debt_ratio)} />
-          </div>
-          <div className="context-section">
-            <strong>证据</strong>
-            {(latestDiagnosis?.evidence ?? []).length ? (
-              latestDiagnosis?.evidence.map((item) => (
-                <span key={`${item.label}-${item.source}`}>{item.label} {item.value}｜{item.source}</span>
-              ))
+            <div className="mobile-ai-history-list">
+              {historyItems.length ? (
+                historyItems.map((item, index) => (
+                  <button
+                    type="button"
+                    key={item.conversation.id}
+                    className={item.conversation.id === activeSession.activeConversationId ? "active" : ""}
+                    onClick={() => {
+                      switchConversation(item.conversation.id);
+                      dismissMobileLayer();
+                    }}
+                  >
+                    <span className="history-index">{index + 1}</span>
+                    <span className="history-copy">
+                      <strong>{item.title}</strong>
+                      <small>{item.meta}</small>
+                      <em>{item.preview}</em>
+                    </span>
+                  </button>
+                ))
+              ) : (
+                <div className="empty-history">还没有会话。可以先从下方快捷问题开始。</div>
+              )}
+            </div>
+          </MobileBottomSheet>
+          <MobileBottomSheet
+            open={mobileLayer === "context"}
+            title="本轮经营上下文"
+            onClose={dismissMobileLayer}
+            className="mobile-ai-sheet"
+          >
+            {aiContext.isAvailable ? (
+              <>
+                <div className="context-metric-grid">
+                  {contextMetrics.map((item) => <MetricBadge key={item.key} label={item.label} value={item.display} />)}
+                </div>
+                <div className="context-section">
+                  <strong>证据</strong>
+                  {(latestDiagnosis?.evidence ?? []).length ? latestDiagnosis?.evidence.map((item) => (
+                    <span key={`${item.label}-${item.source}`}>{item.label} {item.value}｜{item.source}</span>
+                  )) : <span>生成诊断后展示引用指标。</span>}
+                </div>
+                <div className="context-section">
+                  <strong>缺口</strong>
+                  {!latestDiagnosis ? <span>尚未生成诊断，数据缺口待确认。</span> : latestDiagnosis.gaps.length
+                    ? latestDiagnosis.gaps.map((gap) => <span key={gap}>{gap}</span>)
+                    : <span>本轮诊断未发现关键数据缺口。</span>}
+                </div>
+              </>
             ) : (
-              <span>生成诊断后展示引用指标。</span>
+              <div className="mobile-context-empty">
+                <strong>暂无可用经营上下文</strong>
+                <p>请先到数据中心核对报表与指标状态。</p>
+                <button type="button" className="secondary-button" onClick={() => { dismissMobileLayer(); onNavigateDataCenter?.(); }}>
+                  前往数据中心
+                </button>
+              </div>
             )}
-          </div>
-          <div className="context-section">
-            <strong>缺口</strong>
-            {(latestDiagnosis?.gaps ?? []).length ? latestDiagnosis?.gaps.map((gap) => <span key={gap}>{gap}</span>) : <span>暂无关键缺口。</span>}
-          </div>
-        </aside>
+          </MobileBottomSheet>
+        </>
       )}
+
       <AiConfigDialog
         open={isAiConfigOpen}
         onClose={() => {
@@ -3031,7 +4109,13 @@ function AiChatToolbar({
   );
 }
 
-function SettingsView({ data, user }: { data: ReportScanResponse; user: SessionUser }) {
+function SettingsView({
+  data,
+  user,
+  accountEpoch,
+  isAccountEpochCurrent,
+  registerAccountAbort,
+}: { data: ReportScanResponse; user: SessionUser } & AccountAsyncBoundary) {
   const canManage = user.role === "owner_admin";
   const canExport = user.role === "owner_admin" || user.role === "finance";
   const canReviewReports = user.role === "owner_admin" || user.role === "finance";
@@ -3042,6 +4126,16 @@ function SettingsView({ data, user }: { data: ReportScanResponse; user: SessionU
   const [systemHealth, setSystemHealth] = useState<SystemHealthResponse | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const mountedRef = useRef(false);
+  const exportAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      exportAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -3113,26 +4207,40 @@ function SettingsView({ data, user }: { data: ReportScanResponse; user: SessionU
   }
 
   async function exportReport(format: "markdown" | ManagementReportFileFormat = "markdown") {
+    exportAbortRef.current?.abort();
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
+    const unregisterAbort = registerAccountAbort(controller);
     setIsExporting(true);
     setSettingsMessage(null);
     try {
       if (format !== "markdown") {
-        const file = await exportManagementReportFile(data.summary.latest_period, format);
+        const file = await exportManagementReportFile(data.summary.latest_period, format, controller.signal);
+        if (!mountedRef.current || !isAccountEpochCurrent(accountEpoch) || controller.signal.aborted) return;
         downloadBlobFile(file.file_name, file.blob, file.content_type);
         setExportResult(null);
-        setAuditEvents(await fetchAuditEvents());
+        const auditResponse = await fetchAuditEvents(controller.signal);
+        if (!mountedRef.current || !isAccountEpochCurrent(accountEpoch) || controller.signal.aborted) return;
+        setAuditEvents(auditResponse);
         setSettingsMessage(`${format === "pdf" ? "PDF" : "Excel"} 报告已下载，并写入导出审计。`);
         return;
       }
-      const response = await exportManagementReport(data.summary.latest_period);
+      const response = await exportManagementReport(data.summary.latest_period, controller.signal);
+      if (!mountedRef.current || !isAccountEpochCurrent(accountEpoch) || controller.signal.aborted) return;
       setExportResult(response);
       downloadTextFile(response.file_name, response.content, response.content_type);
-      setAuditEvents(await fetchAuditEvents());
+      const auditResponse = await fetchAuditEvents(controller.signal);
+      if (!mountedRef.current || !isAccountEpochCurrent(accountEpoch) || controller.signal.aborted) return;
+      setAuditEvents(auditResponse);
       setSettingsMessage(`Markdown 报告已下载并记录审计 #${response.audit_id}。`);
     } catch (error) {
-      setSettingsMessage(error instanceof Error ? `导出失败：${error.message}` : "导出失败。");
+      if (mountedRef.current && isAccountEpochCurrent(accountEpoch) && !controller.signal.aborted && !isAbortError(error)) {
+        setSettingsMessage(error instanceof Error ? `导出失败：${error.message}` : "导出失败。");
+      }
     } finally {
-      setIsExporting(false);
+      unregisterAbort();
+      if (exportAbortRef.current === controller) exportAbortRef.current = null;
+      if (mountedRef.current && isAccountEpochCurrent(accountEpoch)) setIsExporting(false);
     }
   }
 
@@ -3153,7 +4261,7 @@ function SettingsView({ data, user }: { data: ReportScanResponse; user: SessionU
       ]
     : ["现金余额安全线：读取中", "库存余额控制线：读取中", "负债率警戒线：读取中", "流动比率安全线：读取中"];
   return (
-    <div className="page-stack">
+    <div className="page-stack settings-page">
       <section className="hero-panel">
         <div>
           <p className="panel-kicker">目标与权限</p>
@@ -3176,7 +4284,13 @@ function SettingsView({ data, user }: { data: ReportScanResponse; user: SessionU
       </section>
       <SystemHealthPanel health={systemHealth} canManage={canManage} />
       <AiRuntimePanel />
-      <UploadReviewCenter canReviewReports={canReviewReports} onMessage={setSettingsMessage} />
+      <UploadReviewCenter
+        canReviewReports={canReviewReports}
+        onMessage={setSettingsMessage}
+        accountEpoch={accountEpoch}
+        isAccountEpochCurrent={isAccountEpochCurrent}
+        registerAccountAbort={registerAccountAbort}
+      />
       <section className="settings-ops-panel">
         <div>
           <p className="panel-kicker">真实后端操作</p>
@@ -3367,10 +4481,12 @@ function ExecutivePanorama({
   overview,
   settings,
   onChartInsight,
+  canAskAi,
 }: {
   overview: DashboardOverviewResponse;
   settings: ManagementSettings | null;
   onChartInsight: (title: string, question: string) => void;
+  canAskAi: boolean;
 }) {
   const completeMetrics = overview.period_metrics.filter((metric) => metric.is_complete);
   const timeline = (completeMetrics.length ? completeMetrics : overview.period_metrics).slice(-12);
@@ -3565,18 +4681,54 @@ function ExecutivePanorama({
       },
     ],
   };
+  const healthDimensions = [
+    {
+      key: "gross",
+      name: "毛利",
+      raw: toPercentNumber(latest?.gross_margin) ?? 0,
+      max: 40,
+      display: `${(toPercentNumber(latest?.gross_margin) ?? 0).toFixed(1)}%`,
+    },
+    {
+      key: "profit",
+      name: "净利",
+      raw: toPercentNumber(latest?.profit_margin) ?? 0,
+      max: 15,
+      display: `${(toPercentNumber(latest?.profit_margin) ?? 0).toFixed(1)}%`,
+    },
+    {
+      key: "cash",
+      name: "现金覆盖",
+      raw: toPercentNumber(latest?.cash_to_current_liabilities) ?? 0,
+      max: 120,
+      display: `${(toPercentNumber(latest?.cash_to_current_liabilities) ?? 0).toFixed(1)}%`,
+    },
+    {
+      key: "turnover",
+      name: "资产周转",
+      raw: latest?.asset_turnover ?? 0,
+      max: 1.5,
+      display: (latest?.asset_turnover ?? 0).toFixed(2),
+    },
+    {
+      key: "leverage",
+      name: "低负债",
+      raw: Math.max(0, 100 - (toPercentNumber(latest?.debt_ratio) ?? 0)),
+      max: 100,
+      display: `${(toPercentNumber(latest?.debt_ratio) ?? 0).toFixed(1)}% 负债`,
+    },
+  ].map((item) => {
+    const ratio = Math.max(0, Math.min(1, item.raw / item.max));
+    const tone = ratio < 0.45 ? "weak" : ratio < 0.7 ? "warn" : "good";
+    return { ...item, ratio, tone };
+  });
+  const weakestDimension = [...healthDimensions].sort((a, b) => a.ratio - b.ratio)[0];
   const healthRadarOption: EChartsOption = {
     color: ["#23615a"],
     tooltip: { trigger: "item" },
     radar: {
-      radius: "66%",
-      indicator: [
-        { name: "毛利", max: 40 },
-        { name: "净利", max: 15 },
-        { name: "现金覆盖", max: 120 },
-        { name: "资产周转", max: 1.5 },
-        { name: "低负债", max: 100 },
-      ],
+      radius: "68%",
+      indicator: healthDimensions.map((item) => ({ name: item.name, max: item.max })),
       axisName: { color: "#53615a" },
       splitLine: { lineStyle: { color: "#e5ebe3" } },
       splitArea: { areaStyle: { color: ["rgba(35,97,90,0.04)", "rgba(35,97,90,0.08)"] } },
@@ -3585,17 +4737,11 @@ function ExecutivePanorama({
     series: [
       {
         type: "radar",
-        areaStyle: { opacity: 0.12 },
+        areaStyle: { opacity: 0.14 },
         data: [
           {
             name: "经营健康",
-            value: [
-              toPercentNumber(latest?.gross_margin) ?? 0,
-              toPercentNumber(latest?.profit_margin) ?? 0,
-              toPercentNumber(latest?.cash_to_current_liabilities) ?? 0,
-              latest?.asset_turnover ?? 0,
-              Math.max(0, 100 - (toPercentNumber(latest?.debt_ratio) ?? 0)),
-            ],
+            value: healthDimensions.map((item) => item.raw),
           },
         ],
       },
@@ -3609,6 +4755,7 @@ function ExecutivePanorama({
           <p className="panel-kicker">经营全景</p>
           <h2>把结果、结构和风险放在一张经营画布里看。</h2>
           <p>组合图负责看趋势，结构图负责看原因。金额统一折算为万元，比率独立走右轴，避免大数吃掉小数。</p>
+          {!canAskAi && <p className="chart-ai-unavailable" role="status">最新期间暂无可用于 AI 解读的经营指标，请先到数据中心补齐并确认数据。</p>}
         </div>
       </div>
       <div className="panorama-grid">
@@ -3618,6 +4765,7 @@ function ExecutivePanorama({
           judgment="判断：收入增长必须同时带动利润和毛利率，否则只是规模变大。"
           evidence="口径：营收、利润总额、毛利率、月均营收目标。"
           className="wide"
+          aiDisabled={!canAskAi}
           onAi={() => onChartInsight("增长质量", chartQuestion("增长质量", latest, "重点看营收、利润、毛利率和目标线偏离，给老板三条行动建议。"))}
         >
           <EChart option={growthOption} />
@@ -3628,6 +4776,7 @@ function ExecutivePanorama({
           judgment="判断：库存和负债率同时走高时，现金再高也要追问周转质量。"
           evidence="口径：现金、库存、负债率、现金安全线、库存控制线。"
           className="wide"
+          aiDisabled={!canAskAi}
           onAi={() => onChartInsight("现金与压力", chartQuestion("现金与压力", latest, "重点看现金安全线、库存控制线、负债率警戒线和周转压力。"))}
         >
           <EChart option={workingCapitalOption} />
@@ -3637,6 +4786,7 @@ function ExecutivePanorama({
           helper="费用看占比，也要看是否支撑增长。管理费用异常时优先下钻明细。"
           judgment="判断：费用不是越低越好，关键看是否换来收入、毛利或组织效率。"
           evidence="口径：销售、管理、研发、财务费用本期金额。"
+          aiDisabled={!canAskAi}
           onAi={() => onChartInsight("费用结构", chartQuestion("费用结构", latest, "指出费用结构是否合理，以及下一步应优先复核哪些费用。"))}
         >
           {expenseItems.length ? <EChart option={expenseOption} compact /> : <div className="empty-chart">费用数据不足</div>}
@@ -3659,6 +4809,7 @@ function ExecutivePanorama({
           judgment="判断：先找最大吞噬项，再决定控成本还是控费用。"
           evidence="口径：营业收入、营业成本、四项期间费用、利润总额。"
           className="wide"
+          aiDisabled={!canAskAi}
           onAi={() => onChartInsight("利润桥", chartQuestion("利润桥", latest, "说明利润从收入到利润总额的主要消耗项，并给出优先控制动作。"))}
         >
           <EChart option={profitBridgeOption} />
@@ -3669,6 +4820,7 @@ function ExecutivePanorama({
           judgment="判断：资产端是否被应收和库存占住，资本端是否被负债推高。"
           evidence="口径：现金、应收、库存、总负债、所有者权益。"
           className="wide"
+          aiDisabled={!canAskAi}
           onAi={() => onChartInsight("资产负债结构", chartQuestion("资产负债结构", latest, "重点判断现金、应收、库存、负债和权益结构是否健康。"))}
         >
           <EChart option={structureOption} />
@@ -3679,6 +4831,7 @@ function ExecutivePanorama({
           judgment="判断：右上角代表库存重、杠杆高，是经营会优先追问区。"
           evidence="口径：库存占资产、负债率、现金余额。"
           className="wide"
+          aiDisabled={!canAskAi}
           onAi={() => onChartInsight("周转压力矩阵", chartQuestion("周转压力矩阵", latest, "找出库存和负债同时偏高的月份，并说明现金缓冲是否足够。"))}
         >
           <EChart option={pressureScatterOption} />
@@ -3688,9 +4841,30 @@ function ExecutivePanorama({
           helper="用毛利、净利、现金覆盖、资产周转和低负债五个维度看综合经营状态。"
           judgment="判断：最短的那根轴，就是本月经营修复的优先方向。"
           evidence="口径：毛利率、利润率、现金短债覆盖、资产周转、低负债。"
+          className="span-all"
+          aiDisabled={!canAskAi}
           onAi={() => onChartInsight("经营健康雷达", chartQuestion("经营健康雷达", latest, "指出最弱维度和本月最应优先修复的一项。"))}
         >
-          <EChart option={healthRadarOption} compact />
+          <div className="health-radar-layout">
+            <EChart option={healthRadarOption} />
+            <div className="health-dim-list">
+              <div className="health-dim-priority">
+                <span>本月优先修复</span>
+                <strong>{weakestDimension?.name ?? "待确认"}</strong>
+              </div>
+              {healthDimensions.map((item) => (
+                <div className={`health-dim-row ${item.tone}`} key={item.key}>
+                  <header>
+                    <span>{item.name}</span>
+                    <strong>{item.display}</strong>
+                  </header>
+                  <div className="health-dim-track" aria-hidden="true">
+                    <i style={{ width: `${Math.round(item.ratio * 100)}%` }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
         </ChartCard>
       </div>
     </section>
@@ -3704,6 +4878,7 @@ function ChartCard({
   evidence,
   className = "",
   onAi,
+  aiDisabled = false,
   children,
 }: {
   title: string;
@@ -3712,6 +4887,7 @@ function ChartCard({
   evidence?: string;
   className?: string;
   onAi?: () => void;
+  aiDisabled?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -3720,7 +4896,7 @@ function ChartCard({
         <h3>{title}</h3>
         <div>
           <span>统一指标层</span>
-          {onAi && <button onClick={onAi}>AI 追问</button>}
+          {onAi && <button onClick={onAi} disabled={aiDisabled} title={aiDisabled ? "请先补齐并确认最新期间经营指标" : undefined}>AI 追问</button>}
         </div>
       </div>
       {children}
@@ -3930,131 +5106,93 @@ function TrendCard({ trend, compact = false }: { trend: TrendSeries; compact?: b
   );
 }
 
-function MiniTrendChart({ points, unit }: { points: TrendSeries["points"]; unit: string }) {
-  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
-  const drawable = points.filter((point) => point.value !== null);
-  if (drawable.length < 2) {
-    return <div className="empty-chart">数据不足</div>;
-  }
-  const values = drawable.map((point) => point.value as number);
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const range = max - min || 1;
-  const width = 360;
-  const height = 150;
-  const padding = { top: 18, right: 18, bottom: 28, left: 28 };
-  const plotWidth = width - padding.left - padding.right;
-  const plotHeight = height - padding.top - padding.bottom;
-  const coordinates = drawable.map((point, index) => {
-    const x = padding.left + (index / Math.max(drawable.length - 1, 1)) * plotWidth;
-    const y = padding.top + (1 - ((point.value as number) - min) / range) * plotHeight;
-    return { x, y, point };
-  });
-  const linePoints = coordinates.map((item) => `${item.x},${item.y}`).join(" ");
-  const areaPoints = `${padding.left},${height - padding.bottom} ${linePoints} ${width - padding.right},${height - padding.bottom}`;
-  const active = hoverIndex === null ? coordinates[coordinates.length - 1] : coordinates[hoverIndex];
-  const stepWidth = plotWidth / Math.max(drawable.length - 1, 1);
-  const gridLines = [0, 0.5, 1].map((ratio) => padding.top + ratio * plotHeight);
+function RiskPanel({ risks, overview }: { risks: RiskSignal[]; overview: DashboardOverviewResponse | null }) {
+  const latest = overview?.latest_metric;
+  const watchChips = [
+    { label: `库存 ${formatMoney(latest?.inventory)}`, warn: true },
+    { label: `现金 ${formatMoney(latest?.cash)}`, warn: false },
+    { label: `负债率 ${formatPercent(latest?.debt_ratio)}`, warn: (latest?.debt_ratio ?? 0) > 0.55 },
+    { label: `毛利率 ${formatPercent(latest?.gross_margin)}`, warn: (latest?.gross_margin ?? 1) < 0.28 },
+  ];
+  const criticalCount = risks.filter((risk) => risk.level === "critical").length;
+  const warningCount = risks.filter((risk) => risk.level === "warning").length;
 
-  return (
-    <div className="mini-chart-shell" onMouseLeave={() => setHoverIndex(null)}>
-      <svg className="mini-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="可交互趋势折线">
-        <defs>
-          <linearGradient id="trendAreaGradient" x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0%" stopColor="currentColor" stopOpacity="0.22" />
-            <stop offset="100%" stopColor="currentColor" stopOpacity="0.02" />
-          </linearGradient>
-        </defs>
-        {gridLines.map((y) => (
-          <line className="mini-chart-grid" x1={padding.left} x2={width - padding.right} y1={y} y2={y} key={y} />
-        ))}
-        <polyline className="mini-chart-area" points={areaPoints} />
-        <polyline className="mini-chart-line" points={linePoints} fill="none" />
-        {coordinates.map((item, index) => (
-          <g key={item.point.period_key}>
-            <rect
-              className="mini-chart-hit-area"
-              x={item.x - stepWidth / 2}
-              y={padding.top - 8}
-              width={stepWidth || 22}
-              height={plotHeight + 18}
-              onMouseEnter={() => setHoverIndex(index)}
-            />
-            <circle className={active?.point.period_key === item.point.period_key ? "active-dot" : ""} cx={item.x} cy={item.y} r={active?.point.period_key === item.point.period_key ? 4.8 : 3.2} />
-          </g>
-        ))}
-        {active && (
-          <>
-            <line className="mini-chart-crosshair" x1={active.x} x2={active.x} y1={padding.top - 4} y2={height - padding.bottom + 4} />
-            <circle className="active-ring" cx={active.x} cy={active.y} r="8" />
-          </>
-        )}
-      </svg>
-      {active && (
-        <div
-          className={`mini-chart-tooltip ${tooltipAnchor(active.x / width)}`}
-          style={{
-            ...tooltipOffset(active.x / width),
-            top: `${Math.max((active.y / height) * 100 - 7, 8)}%`,
-          }}
-        >
-          <strong>{active.point.period_key}</strong>
-          <span>{formatTrendValue(active.point.value, unit)}</span>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** 居中的浮层在首尾两个数据点上会顶出卡片，靠边时改成贴边对齐。 */
-function tooltipAnchor(ratio: number) {
-  if (ratio <= 0.3) return "anchor-start";
-  if (ratio >= 0.7) return "anchor-end";
-  return "anchor-center";
-}
-
-function tooltipOffset(ratio: number): CSSProperties {
-  if (ratio <= 0.3) return { left: 0 };
-  if (ratio >= 0.7) return { right: 0 };
-  return { left: `${ratio * 100}%` };
-}
-
-function RiskPanel({ risks }: { risks: RiskSignal[] }) {
   return (
     <section className="risk-panel">
       <div className="panel-title">
         <AlertTriangle size={18} />
         <h3>风险灯</h3>
       </div>
-      {risks.length === 0 ? (
-        <p className="muted">当前结构化指标未触发明显风险。继续补齐目标线后，预警会更准。</p>
-      ) : (
-        <div className="risk-list">
-          {risks.map((risk) => (
-            <article className={`risk-item ${risk.level}`} key={risk.key}>
-              <strong>{risk.title}</strong>
-              <span>{risk.detail}</span>
-              <small>证据：{risk.evidence}</small>
-              <p>{risk.action}</p>
-            </article>
-          ))}
+      <div className="risk-panel-body">
+        {risks.length === 0 ? (
+          <p className="muted">当前结构化指标未触发明显风险。继续补齐目标线后，预警会更准。</p>
+        ) : (
+          <div className="risk-list">
+            {risks.map((risk) => (
+              <article className={`risk-item ${risk.level}`} key={risk.key}>
+                <strong>{risk.title}</strong>
+                <span>{risk.detail}</span>
+                <small>证据：{risk.evidence}</small>
+                <p>{risk.action}</p>
+              </article>
+            ))}
+          </div>
+        )}
+        <div className="risk-panel-aside">
+          <div className="risk-chip-row">
+            <span className="risk-chip">{risks.length ? `${risks.length} 项信号` : "暂无信号"}</span>
+            {criticalCount > 0 && <span className="risk-chip warn">严重 {criticalCount}</span>}
+            {warningCount > 0 && <span className="risk-chip warn">关注 {warningCount}</span>}
+          </div>
+          <div className="risk-chip-row">
+            {watchChips.map((chip) => (
+              <span className={chip.warn ? "risk-chip warn" : "risk-chip"} key={chip.label}>
+                {chip.label}
+              </span>
+            ))}
+          </div>
+          <p className="risk-focus-note">
+            {risks[0]?.action ?? "把库存、现金和负债率放到同一张桌上复盘，优先处理占用现金最重的一项。"}
+          </p>
         </div>
-      )}
+      </div>
     </section>
   );
 }
 
 function ManagementSummaryPanel({ overview }: { overview: DashboardOverviewResponse | null }) {
+  const latest = overview?.latest_metric;
+  const lines = overview?.management_summary ?? ["指标层暂不可用。先处理数据读取，再输出经营建议。"];
   return (
     <section className="management-summary">
       <div className="panel-title">
         <Bot size={18} />
         <h3>AI 管理摘要</h3>
       </div>
-      <div className="summary-lines">
-        {(overview?.management_summary ?? ["指标层暂不可用。先处理数据读取，再输出经营建议。"]).map((line) => (
-          <p key={line}>{line}</p>
-        ))}
+      <div className="management-summary-body">
+        <div className="summary-lines">
+          {lines.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </div>
+        <div className="summary-metric-strip" aria-label="摘要关键指标">
+          <article>
+            <span>本期营收</span>
+            <strong>{formatMoney(latest?.revenue)}</strong>
+          </article>
+          <article>
+            <span>利润总额</span>
+            <strong>{formatMoney(latest?.profit_total)}</strong>
+          </article>
+          <article>
+            <span>毛利率</span>
+            <strong>{formatPercent(latest?.gross_margin)}</strong>
+          </article>
+          <article>
+            <span>报告月份</span>
+            <strong>{overview?.latest_period ?? "待确认"}</strong>
+          </article>
+        </div>
       </div>
     </section>
   );
@@ -4160,11 +5298,13 @@ function FloatingAiAssistant({
   overview,
   session,
   onSessionChange,
+  onStreamAbortReady,
 }: {
   data: ReportScanResponse;
   overview: DashboardOverviewResponse | null;
   session: AiChatSessionState;
   onSessionChange: Dispatch<SetStateAction<AiChatSessionState>>;
+  onStreamAbortReady: (handler: (() => void) | null) => void;
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [floatingPosition, setFloatingPosition] = useState<{ left: number; top: number } | null>(null);
@@ -4267,6 +5407,7 @@ function FloatingAiAssistant({
         ref={floatButtonRef}
         className={isDraggingFloat ? "floating-ai-button dragging" : "floating-ai-button"}
         style={floatingButtonStyle}
+        data-tour="floating-ai"
         onPointerDown={startFloatingDrag}
         onPointerMove={moveFloatingButton}
         onPointerUp={endFloatingDrag}
@@ -4290,7 +5431,7 @@ function FloatingAiAssistant({
         <div className="ai-drawer-layer">
           <button className="drawer-backdrop" type="button" aria-label="关闭 AI 经营助手" onClick={() => setIsOpen(false)} />
           <aside className="ai-drawer" aria-label="AI 经营助手">
-            <AiChatWorkspace data={data} overview={overview} variant="drawer" session={session} onSessionChange={onSessionChange} onClose={() => setIsOpen(false)} />
+            <AiChatWorkspace data={data} overview={overview} variant="drawer" session={session} onSessionChange={onSessionChange} onClose={() => setIsOpen(false)} onStreamAbortReady={onStreamAbortReady} />
           </aside>
         </div>
       )}
@@ -4373,23 +5514,33 @@ function ConfigPanel({ title, items }: { title: string; items: string[] }) {
 
 function SystemHealthPanel({ health, canManage }: { health: SystemHealthResponse | null; canManage: boolean }) {
   const checks = health ? Object.entries(health.checks) : [];
+  const overallStatus = health?.status ?? (canManage ? "loading" : "restricted");
+  const overallLabel = health ? systemHealthLabel(health.status) : canManage ? "读取中" : "不可见";
   return (
     <section className="settings-ops-panel system-health-panel">
-      <div>
-        <p className="panel-kicker">系统健康</p>
-        <h2>{canManage ? (health ? `运行状态：${systemHealthLabel(health.status)}` : "正在读取部署健康状态。") : "系统健康仅管理员可见。"}</h2>
-        <p>
+      <header className="system-health-summary">
+        <div>
+          <p className="panel-kicker">系统健康</p>
+          <h2>{canManage ? "运行状态与关键依赖" : "系统健康仅管理员可见"}</h2>
+        </div>
+        <span className={`system-health-overall ${overallStatus}`}>
+          <i aria-hidden="true" />
+          {overallLabel}
+        </span>
+        <p className="system-health-meta">
           {health
             ? `环境 ${health.environment} · 版本 ${health.version} · 检查时间 ${formatTimestamp(health.generated_at)}`
             : "部署时需要能看到数据库、报表目录、指标快照和 AI 配置是否正常。"}
         </p>
-      </div>
+      </header>
       <div className="system-health-grid">
         {checks.length ? (
           checks.map(([key, check]) => (
             <article className={`system-health-card ${check.status}`} key={key}>
-              <span>{systemHealthLabel(check.status)}</span>
-              <strong>{check.label}</strong>
+              <div className="system-health-card-head">
+                <strong>{check.label}</strong>
+                <span>{systemHealthLabel(check.status)}</span>
+              </div>
               <p>{check.detail}</p>
             </article>
           ))
@@ -4525,6 +5676,7 @@ function makeMessageId(prefix: string) {
 }
 
 function buildInitialAiMessages(overview: DashboardOverviewResponse | null, data: ReportScanResponse | null): UiChatMessage[] {
+  const aiContext = buildAiContextViewState(overview);
   const reportQuality = data
     ? `当前报表完整 ${data.summary.complete_files} 个，部分可用 ${data.summary.partial_files} 个，读取失败 ${data.summary.failed_files} 个。`
     : "报表读取状态待确认。";
@@ -4532,8 +5684,8 @@ function buildInitialAiMessages(overview: DashboardOverviewResponse | null, data
     {
       id: makeMessageId("system"),
       role: "system",
-      content: overview?.latest_period
-        ? `我是昱辰精密经营智能驾驶舱的经营分析助手。已接入 ${overview.latest_period} 经营上下文：统一指标层、风险信号、数据质量、报表月份台账和最近对话会一起参与诊断。${reportQuality} 你提问后我再回答。`
+      content: aiContext.isAvailable
+        ? `我是昱辰精密经营智能驾驶舱的经营分析助手。已接入 ${aiContext.period} 经营上下文：统一指标层、风险信号、数据质量、报表月份台账和最近对话会一起参与诊断。${reportQuality} 你提问后我再回答。`
         : "我是昱辰精密经营智能驾驶舱的经营分析助手。等待经营指标上下文，当前只保留对话框架。",
     },
   ];
@@ -4561,7 +5713,10 @@ function buildConversationTitle(messages: UiChatMessage[], overview: DashboardOv
 
 function buildConversationPreview(messages: UiChatMessage[], overview: DashboardOverviewResponse | null) {
   const latestVisible = [...messages].reverse().find((message) => message.role === "user" || message.role === "assistant");
-  if (!latestVisible) return `已接入 ${overview?.latest_period ?? "当前"} 经营上下文`;
+  if (!latestVisible) {
+    const aiContext = buildAiContextViewState(overview);
+    return aiContext.isAvailable ? `已接入 ${aiContext.period} 经营上下文` : "经营上下文待确认";
+  }
   return compactText(latestVisible.content.replace(/\s+/g, " "), 42);
 }
 

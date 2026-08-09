@@ -27,3 +27,7 @@ export function acceptLocalRules() {
 export function hasAcceptedLocalRules(): boolean {
   return localRulesAccepted;
 }
+
+export function resetLocalRulesAcceptance() {
+  localRulesAccepted = false;
+}
