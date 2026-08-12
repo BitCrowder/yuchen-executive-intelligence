@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#020617"/>
+      <stop offset="100%" stop-color="#0b1220"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="640" fill="url(#bg)"/>
+  <circle cx="1080" cy="80" r="160" fill="#38bdf8" fill-opacity="0.12"/>
+  <circle cx="160" cy="560" r="120" fill="#38bdf8" fill-opacity="0.08"/>
+  <text x="80" y="72" fill="#e2e8f0" font-family="ui-sans-serif,system-ui" font-size="34" font-weight="700">Yuchen Executive Intelligence</text>
+  <text x="80" y="112" fill="#94a3b8" font-family="ui-sans-serif,system-ui" font-size="18">Excel finance packs → board-ready insights with evidence trails & BYOK AI</text>
+  <rect x="80" y="132" width="120" height="4" rx="2" fill="#38bdf8"/>
+  
+  <rect x="80" y="180" width="320" height="360" rx="16" fill="#0f172a" stroke="#1e293b"/>
+  <rect x="80" y="180" width="320" height="44" rx="16" fill="#111827"/>
+  <rect x="80" y="208" width="320" height="16" fill="#111827"/>
+  <circle cx="102" cy="202" r="5" fill="#ef4444"/>
+  <circle cx="120" cy="202" r="5" fill="#f59e0b"/>
+  <circle cx="138" cy="202" r="5" fill="#22c55e"/>
+  <text x="104" y="252" fill="#38bdf8" font-family="ui-sans-serif,system-ui" font-size="16" font-weight="700">Parse Reports</text>
+  <text x="104" y="250" fill="#94a3b8" font-family="ui-sans-serif,system-ui" font-size="14">Scan monthly Excel packs</text>
+<text x="104" y="278" fill="#94a3b8" font-family="ui-sans-serif,system-ui" font-size="14">P&L + Balance Sheet</text>
+<text x="104" y="306" fill="#94a3b8" font-family="ui-sans-serif,system-ui" font-size="14">Normalize accounts</text>
+<text x="104" y="334" fill="#94a3b8" font-family="ui-sans-serif,system-ui" font-size="14">Month detection</text>
+
+  <rect x="424" y="180" width="320" height="360" rx="16" fill="#0f172a" stroke="#1e293b"/>
+  <rect x="424" y="180" width="320" height="44" rx="16" fill="#111827"/>
+  <rect x="424" y="208" width="320" height="16" fill="#111827"/>
+  <circle cx="446" cy="202" r="5" fill="#ef4444"/>
+  <circle cx="464" cy="202" r="5" fill="#f59e0b"/>
+  <circle cx="482" cy="202" r="5" fill="#22c55e"/>
+  <text x="448" y="252" fill="#38bdf8" font-family="ui-sans-serif,system-ui" font-size="16" font-weight="700">Unified Metrics</text>
+  <text x="448" y="250" fill="#94a3b8" font-family="ui-sans-serif,system-ui" font-size="14">One metric layer</text>
+<text x="448" y="278" fill="#94a3b8" font-family="ui-sans-serif,system-ui" font-size="14">Charts share formulas</text>
+<text x="448" y="306" fill="#94a3b8" font-family="ui-sans-serif,system-ui" font-size="14">Trace cell → KPI</text>
+<text x="448" y="334" fill="#94a3b8" font-family="ui-sans-serif,system-ui" font-size="14">Export audit-ready</text>
+
+  <rect x="768" y="180" width="320" height="360" rx="16" fill="#0f172a" stroke="#1e293b"/>
+  <rect x="768" y="180" width="320" height="44" rx="16" fill="#111827"/>
+  <rect x="768" y="208" width="320" height="16" fill="#111827"/>
+  <circle cx="790" cy="202" r="5" fill="#ef4444"/>
+  <circle cx="808" cy="202" r="5" fill="#f59e0b"/>
+  <circle cx="826" cy="202" r="5" fill="#22c55e"/>
+  <text x="792" y="252" fill="#38bdf8" font-family="ui-sans-serif,system-ui" font-size="16" font-weight="700">AI Diagnosis</text>
+  <text x="792" y="250" fill="#94a3b8" font-family="ui-sans-serif,system-ui" font-size="14">BYOK OpenAI / DeepSeek</text>
+<text x="792" y="278" fill="#94a3b8" font-family="ui-sans-serif,system-ui" font-size="14">Risk alerts in plain language</text>
+<text x="792" y="306" fill="#94a3b8" font-family="ui-sans-serif,system-ui" font-size="14">Action closed-loop</text>
+<text x="792" y="334" fill="#94a3b8" font-family="ui-sans-serif,system-ui" font-size="14">Owner / finance roles</text>
+
+</svg>
